@@ -129,7 +129,7 @@ var i18n = {
     printPopupBlocked: '打印窗口被浏览器拦截，请允许弹窗后重试',
     // 关于弹窗 / 空文档占位
     aboutTitle: '关于 KattyBB',
-    aboutTagline: '一只猫咪陪你写 Markdown',
+    aboutTagline: 'Katty 的 Markdown 编辑器 —— 打开即写，实时预览，一键导出',
     aboutVerLabel: '当前版本',
     aboutNotesTitle: '本次更新',
     aboutChangelog: '查看完整更新日志',
@@ -331,7 +331,7 @@ var i18n = {
     printPopupBlocked: 'Print window was blocked. Please allow pop-ups and retry.',
     // About dialog / empty preview hint
     aboutTitle: 'About KattyBB',
-    aboutTagline: 'A kitty keeps you company while writing Markdown',
+    aboutTagline: "Katty's Markdown editor — open, write, live preview, one-click export",
     aboutVerLabel: 'Version',
     aboutNotesTitle: "What's new",
     aboutChangelog: 'Full changelog',
@@ -7399,7 +7399,7 @@ resetUndo();
 
 // ===== 关于弹窗（v1.14.0）=====
 // 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.15.4';
+var APP_VERSION = '1.15.5';
 var APP_RELEASE_DATE = '2026-11-30';
 
 function openAboutModal() {
