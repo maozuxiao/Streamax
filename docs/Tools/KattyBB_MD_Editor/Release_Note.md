@@ -47,4 +47,5 @@
 | 1.15.4  | 2026-11-30 | 配套扩展 Katty AI Bridge 升级 v1.0.5 并同步页面 SDK：<br />1. **传输加固**：页面 SDK 与 content script 的 `postMessage` 由 `'*'` 广播改为限定 `targetOrigin` 为本页 origin（`file://` opaque 才用 `*`），接收侧校验 `event.origin`，杜绝跨源泄漏<br />2. **SDK 双副本同步**：扩展 sdk/ai-bridge.js 补齐编辑器侧已修的 abort 监听移除、SSE `json.error` 抛 API 错误码两处，消除版本漂移<br />3. **扩展请求校验**：messages ≤200 条、总字符 ≤2MB、role 白名单、model 长度校验，防滥用与超大请求体<br />4. 扩展 manifest 1.0.4→1.0.5，README 补传输/请求体边界与同页信任边界说明；编辑器 ai-bridge.js 加缓存版本号 |
 | 1.15.5  | 2026-11-30 | 关于弹窗文案调整：Katty 为人名而非猫咪，副标题由「一只猫咪陪你写 Markdown」改为「Katty 的 Markdown 编辑器 —— 打开即写，实时预览，一键导出」（中英双语同步） |
 | 1.15.6  | 2026-11-30 | 修复关于弹窗按钮在 Animal Island 主题下被裸 `button` 的 3D 阴影/内边距污染：关闭 × 改为 flex 居中、清除 padding/box-shadow/font-weight/transform，正常居中；「查看完整更新日志」由带框按钮改为小号纯文字链接（去 3D 阴影、缩小 padding/字号）。选择器加 `.about-card` 前缀提升特异性，避免被主题 `button:hover` 压制 |
+| 1.15.7  | 2026-11-30 | 重新设计目录悬浮按钮位置：原 `top:100px` 与标签栏「新建文档 +」重合，改为右侧垂直居中（`top:50%; margin-top:-22px`），避开顶部标签栏与底部 toast/状态栏；展开面板加 `max-height:min(60vh,420px)` 防短屏溢出 |
 
