@@ -7,8 +7,8 @@
 <link rel="icon" type="image/svg+xml" href="assets/Markdown.svg">
 <link rel="stylesheet" href="css/themes/bloom-petal.css" id="theme-link">
 <script src="js/lib/marked.min.js"></script>
-<script src="js/lib/mermaid.min.js"></script>
-<script src="js/site-pet.js"></script>
+<script src="js/lib/purify.min.js"></script>
+<script src="js/site-pet.js?v=1.15.4"></script>
 <style>
 /* 全局基础变量：供所有主题（尤其 Blooom 暗色主题）引用，
    其 :root 依赖 --white-rgb / --black-rgb 但自身未定义，会导致相关 rgba() 声明失效 */
@@ -552,12 +552,41 @@ body.toolbar-collapsed .toolbar-collapse-btn svg { transform: rotate(180deg); }
 /* 隐藏的文件输入 */
 #fileInput { display: none; }
 
-/* 工具栏最右侧 Markdown Logo（任务1） */
+/* 工具栏最右侧品牌标识（v1.14.0 起为「关于」入口按钮） */
 .toolbar-logo {
   margin-left: auto;
-  color: var(--accent, #e8859b);
   display: flex;
   align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  color: var(--accent, #e8859b);
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+.toolbar-logo:hover {
+  background: var(--accent-soft, rgba(232, 133, 155, 0.12));
+  border-color: var(--border, rgba(0,0,0,0.08));
+}
+.toolbar-logo:active { transform: scale(.97); }
+.toolbar-logo .brand-cat { flex-shrink: 0; display: block; }
+.toolbar-logo .brand-name {
+  font-size: 13.5px; font-weight: 800; letter-spacing: .02em;
+  color: var(--text, #443a3e); line-height: 1; white-space: nowrap;
+}
+.toolbar-logo .brand-name em { font-style: normal; color: var(--accent, #e8859b); }
+.toolbar-logo .brand-ver {
+  font-size: 10px; font-weight: 600; line-height: 1;
+  padding: 3px 6px; border-radius: 999px;
+  color: var(--accent, #e8859b);
+  background: var(--accent-soft, rgba(232, 133, 155, 0.12));
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .toolbar-logo .brand-name { display: none; }
 }
 
 /* 同步滚动切换按钮激活态（任务5） */
@@ -1137,7 +1166,7 @@ body.toolbar-collapsed .toolbar-collapse-btn svg { transform: rotate(180deg); }
 /* 打印/导出样式 */
 @page { margin: 14mm 12mm; }
 @media print {
-  .toolbar, .fmt-toolbar, .statusbar, .editor-panel, .divider { display: none !important; }
+  .toolbar, .fmt-toolbar, .tab-bar, .statusbar, .editor-panel, .divider { display: none !important; }
   .preview-panel { overflow: visible !important; }
   .markdown-body { border: none !important; box-shadow: none !important; background: white !important; }
   /* 分页后上下留白：padding 只作用于首个片段，clone 让每页都重复一遍内边距 */
@@ -2247,6 +2276,174 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
   .ai-modal-foot .ai-btn { flex: 1 1 100%; }
   .ai-floatbar { border-radius: 12px; flex-wrap: wrap; }
 }
+
+/* ================================================================
+   关于弹窗 + 空文档预览占位（v1.14.0）
+   全部走主题变量，自动适配所有主题的明暗模式
+   ================================================================ */
+.about-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 2100;
+  display: none; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.28);
+  padding: 20px;
+}
+.about-overlay.show { display: flex; }
+.about-card {
+  position: relative;
+  width: min(430px, 100%);
+  max-height: min(84vh, 640px);
+  overflow: auto;
+  background: var(--surface, #f5f2f1);
+  border: 1px solid var(--border, rgba(0,0,0,.1));
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg, 0 24px 60px rgba(0,0,0,.18));
+  padding: 26px 26px 22px;
+  animation: about-pop .22s cubic-bezier(.34, 1.4, .64, 1);
+}
+@keyframes about-pop {
+  from { opacity: 0; transform: translateY(10px) scale(.96); }
+  to { opacity: 1; transform: none; }
+}
+.about-close {
+  position: absolute; top: 12px; right: 12px;
+  width: 28px; height: 28px; border-radius: 8px;
+  border: none; background: transparent; cursor: pointer;
+  color: var(--muted, #9a8f93); font-size: 16px; line-height: 1;
+  transition: background .15s, color .15s;
+}
+.about-close:hover { background: var(--surface-2, #efede8); color: var(--text, #443a3e); }
+.about-hero { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.about-mascot {
+  position: relative;
+  flex-shrink: 0; width: 72px; height: 72px; border-radius: 22px;
+  background: var(--accent-soft, rgba(232,133,155,.12));
+}
+/* 精灵图首帧精确裁切：64x64 窗口，避免露出相邻帧 */
+.about-mascot::before {
+  content: ''; position: absolute; left: 4px; top: 4px; width: 64px; height: 64px;
+  background: url('assets/example.png') 0 0 no-repeat;
+}
+.about-name { font-size: 19px; font-weight: 800; color: var(--text, #443a3e); letter-spacing: .01em; line-height: 1.25; }
+.about-name em { font-style: normal; color: var(--accent, #e8859b); }
+.about-name .about-sub {
+  display: block; font-size: 11px; font-weight: 600; color: var(--muted, #9a8f93);
+  letter-spacing: .14em; margin-top: 3px; text-transform: uppercase;
+}
+.about-tagline { font-size: 12.5px; color: var(--text-semi, #7b6c71); margin-top: 6px; }
+.about-version-row {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 12px 14px; border-radius: 12px;
+  background: var(--bg, #fff);
+  border: 1px dashed var(--border, rgba(0,0,0,.12));
+  margin-bottom: 14px;
+}
+.about-ver-label { font-size: 12px; color: var(--muted, #9a8f93); }
+.about-ver {
+  font-size: 22px; font-weight: 800; color: var(--accent, #e8859b);
+  font-variant-numeric: tabular-nums; letter-spacing: .01em;
+}
+.about-date { margin-left: auto; font-size: 11.5px; color: var(--muted, #9a8f93); font-variant-numeric: tabular-nums; }
+.about-features { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.about-chip {
+  font-size: 11.5px; font-weight: 600; padding: 4px 10px;
+  border-radius: 999px; color: var(--text-semi, #7b6c71);
+  background: var(--surface-2, #efede8);
+  border: 1px solid var(--border, rgba(0,0,0,.06));
+}
+.about-notes-title { font-size: 12px; font-weight: 700; color: var(--muted, #9a8f93); letter-spacing: .06em; margin-bottom: 8px; }
+.about-notes { margin: 0 0 18px; padding: 0 0 0 2px; list-style: none; }
+.about-notes li {
+  position: relative; padding-left: 18px; font-size: 12.5px; line-height: 1.65;
+  color: var(--text-semi, #7b6c71); margin-bottom: 4px;
+}
+.about-notes li::before {
+  content: ''; position: absolute; left: 2px; top: .55em;
+  width: 7px; height: 7px; border-radius: 50% 50% 50% 0;
+  background: var(--accent, #e8859b); opacity: .55; transform: rotate(-45deg);
+}
+.about-footer { display: flex; align-items: center; gap: 10px; }
+.about-footer .spacer { flex: 1; }
+.about-link-btn {
+  background: none; border: none; cursor: pointer; padding: 6px 2px;
+  font-size: 12.5px; font-weight: 600; color: var(--accent, #e8859b);
+  font-family: var(--font-sans);
+  border-bottom: 1px dashed transparent; transition: border-color .15s;
+}
+.about-link-btn:hover { border-bottom-color: var(--accent, #e8859b); }
+
+/* ---- 导出下拉按钮（v1.15.0 收纳导出/保存/打印） ---- */
+#exportMenuBtn .fmt-arrow { width: 12px; height: 12px; opacity: .6; transition: transform .15s ease; }
+#exportMenuBtn.open .fmt-arrow { transform: rotate(180deg); }
+#exportMenu { min-width: 200px; }
+
+/* ---- 多文档标签栏（v1.15.0） ---- */
+.tab-bar {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 12px 0;
+  background: var(--bg, #fff);
+  border-bottom: 1px solid var(--border, rgba(0,0,0,.1));
+  flex-shrink: 0;
+}
+.tab-list {
+  display: flex; align-items: center; gap: 4px;
+  flex: 1; min-width: 0;
+  overflow-x: auto; scrollbar-width: thin;
+  padding-bottom: 5px;
+}
+.tab-item {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid transparent; border-radius: 8px;
+  font-size: 12px; font-family: var(--font-sans);
+  color: var(--text-semi, #7b6c71);
+  cursor: pointer; user-select: none;
+  max-width: 180px;
+  transition: background .15s ease, color .15s ease;
+  white-space: nowrap;
+}
+.tab-item:hover { background: var(--surface-2, #efede8); }
+.tab-item.active {
+  background: var(--accent-soft, rgba(232,133,155,.12));
+  color: var(--accent, #e8859b);
+  font-weight: 600;
+}
+.tab-icon { display: inline-flex; flex-shrink: 0; opacity: .75; }
+.tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-close {
+  border: none; background: transparent; color: inherit;
+  opacity: .5; cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 5px;
+  flex-shrink: 0;
+}
+.tab-close:hover { opacity: 1; background: rgba(0,0,0,.08); }
+.tab-new-btn {
+  flex-shrink: 0; width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px;
+  border: 1px dashed var(--border, rgba(0,0,0,.15));
+  background: transparent; color: var(--muted, #9a8f93);
+  cursor: pointer; margin-bottom: 5px;
+  transition: color .15s, border-color .15s;
+}
+.tab-new-btn:hover { color: var(--accent, #e8859b); border-color: var(--accent, #e8859b); }
+@media (max-width: 760px) {
+  .tab-item { max-width: 120px; }
+}
+
+/* ---- 空文档预览占位：纯 CSS 实现，有内容后自动消失 ---- */
+#preview:empty { display: flex; flex-direction: column; align-items: center; padding-top: 16vh; }
+#preview:empty::before {
+  content: ''; width: 64px; height: 64px; margin-bottom: 18px;
+  background: var(--accent, #e8859b); opacity: .3;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cellipse cx='32' cy='44' rx='15' ry='12'/%3E%3Cellipse cx='13' cy='27' rx='6.5' ry='9' transform='rotate(-25 13 27)'/%3E%3Cellipse cx='25' cy='16' rx='6.5' ry='9' transform='rotate(-8 25 16)'/%3E%3Cellipse cx='39' cy='16' rx='6.5' ry='9' transform='rotate(8 39 16)'/%3E%3Cellipse cx='51' cy='27' rx='6.5' ry='9' transform='rotate(25 51 27)'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cellipse cx='32' cy='44' rx='15' ry='12'/%3E%3Cellipse cx='13' cy='27' rx='6.5' ry='9' transform='rotate(-25 13 27)'/%3E%3Cellipse cx='25' cy='16' rx='6.5' ry='9' transform='rotate(-8 25 16)'/%3E%3Cellipse cx='39' cy='16' rx='6.5' ry='9' transform='rotate(8 39 16)'/%3E%3Cellipse cx='51' cy='27' rx='6.5' ry='9' transform='rotate(25 51 27)'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#preview:empty::after {
+  content: attr(data-empty-hint);
+  font-size: 13px; color: var(--muted, #9a8f93); letter-spacing: .02em;
+  text-align: center; padding: 0 24px;
+}
 </style>
 </head>
 <body>
@@ -2359,27 +2556,37 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
     <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M3 4.5C3 3.67 3.67 3 4.5 3h5.79a2 2 0 0 1 1.42.59l4.71 4.7A2 2 0 0 1 17 9.71V15.5c0 .83-.67 1.5-1.5 1.5h-11C3.67 17 3 16.33 3 15.5v-11Z" fill="currentColor" opacity="0.3"/><path d="M8 3v3.5C8 7.33 8.67 8 9.5 8H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="openFileLabel">打开文件</span>
   </button>
-  <input type="file" id="fileInput" accept=".md,.markdown,.txt,.text">
+  <input type="file" id="fileInput" accept=".md,.markdown,.txt,.text" multiple>
   <span class="filename" id="fileName">未打开文件</span>
 
   <div class="separator"></div>
 
-  <button class="btn" onclick="exportHTML()" title="导出为 HTML 文件">
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 2v10m0 0 3.5-3.5M10 12 6.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 14v2.5C3 17.33 3.67 18 4.5 18h11c.83 0 1.5-.67 1.5-1.5V14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span id="exportHTMLLabel">导出 HTML</span>
-  </button>
-  <button class="btn" onclick="printPreview()" title="打印 / 导出 PDF">
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M6 2h8a1 1 0 0 1 1 1v3H5V3a1 1 0 0 1 1-1ZM4 9h12a1 1 0 0 1 1 1v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="13" r="1" fill="currentColor"/><path d="M5 16v1a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-    <span id="printPDFLabel">打印 / PDF</span>
-  </button>
-  <button class="btn" onclick="exportWord()" title="导出为 Word 文件">
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><text x="3" y="15" font-size="14" font-weight="bold" fill="currentColor" font-family="sans-serif">W</text></svg>
-    <span id="exportWordLabel">导出 Word</span>
-  </button>
-  <button class="btn" onclick="saveMarkdown()" title="保存为 .md 文件">
-    <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M4 2h8.5L16 5.5V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 2v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 11l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span id="saveMDLabel">保存 .md</span>
-  </button>
+  <div class="fmt-dropdown-wrap">
+    <button class="btn" id="exportMenuBtn" onclick="toggleFmtMenu('exportMenu', this)" title="导出 / 保存当前文档">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 2v10m0 0 3.5-3.5M10 12 6.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 14v2.5C3 17.33 3.67 18 4.5 18h11c.83 0 1.5-.67 1.5-1.5V14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span id="exportMenuLabel">导出 / 保存</span>
+      <svg class="fmt-arrow" width="12" height="12" viewBox="0 0 20 20" fill="none"><path d="M6 8l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="fmt-menu" id="exportMenu">
+      <div class="fmt-item" id="exportItemSaveMD" onclick="saveMarkdown(); closeAllFmtMenus()" title="保存为 .md 文件">
+        <span class="fmt-item-text"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M4 2h8.5L16 5.5V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 2v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 11l2 2 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="saveMDLabel">保存 .md</span></span>
+        <span class="fmt-item-key">Ctrl+S</span>
+      </div>
+      <div class="fmt-item" id="exportItemHTML" onclick="exportHTML(); closeAllFmtMenus()" title="导出为 HTML 文件">
+        <span class="fmt-item-text"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 2v10m0 0 3.5-3.5M10 12 6.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 14v2.5C3 17.33 3.67 18 4.5 18h11c.83 0 1.5-.67 1.5-1.5V14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="exportHTMLLabel">导出 HTML</span></span>
+        <span class="fmt-item-key"></span>
+      </div>
+      <div class="fmt-item" id="exportItemWord" onclick="exportWord(); closeAllFmtMenus()" title="导出为 Word 文件">
+        <span class="fmt-item-text"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><text x="3" y="15" font-size="14" font-weight="bold" fill="currentColor" font-family="sans-serif">W</text></svg><span id="exportWordLabel">导出 Word</span></span>
+        <span class="fmt-item-key"></span>
+      </div>
+      <div class="fmt-menu-sep"></div>
+      <div class="fmt-item" id="exportItemPrint" onclick="printPreview(); closeAllFmtMenus()" title="打印 / 导出 PDF">
+        <span class="fmt-item-text"><svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M6 2h8a1 1 0 0 1 1 1v3H5V3a1 1 0 0 1 1-1ZM4 9h12a1 1 0 0 1 1 1v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16" cy="13" r="1" fill="currentColor"/><path d="M5 16v1a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span id="printPDFLabel">打印 / PDF</span></span>
+        <span class="fmt-item-key"></span>
+      </div>
+    </div>
+  </div>
 
   <div class="separator"></div>
 
@@ -2425,14 +2632,16 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 
   <button class="btn" id="langSwitchBtn" onclick="setLang(_currentLang === 'zh' ? 'en' : 'zh')" title="切换语言">中</button>
 
-  <button class="btn toggle active" id="petToggleBtn" onclick="togglePet()" title="隐藏宠物">
+  <button class="btn toggle" id="petToggleBtn" onclick="togglePet()" title="显示宠物">
     <svg width="16" height="16" viewBox="0 0 1024 1024" fill="currentColor"><path d="M650.441095 366.378028a17.305272 17.305272 0 0 0-17.305272 17.305272c0 28.672673-23.243144 51.915816-51.915816 51.915816s-51.915816-23.243144-51.915816-51.915816v-0.173053a51.744927 51.744927 0 0 0 19.451125-12.11369 17.307435 17.307435 0 0 0-0.008652-24.478308 17.307435 17.307435 0 0 0-24.478308 0.008653 17.66652 17.66652 0 0 1-24.469654 0c-6.757709-6.762035-17.716272-6.766361-24.478308-0.008653s-6.766361 17.716272-0.008652 24.478308l-0.034611 0.051916a51.744927 51.744927 0 0 0 19.451126 12.11369l-0.034611 0.121137c0 28.672673-23.243144 51.915816-51.915816 51.915816s-51.915816-23.243144-51.915816-51.915816a17.305272 17.305272 0 0 0-34.610545 0c0.056242 47.762551 38.76381 86.470118 86.526361 86.526361a82.913885 82.913885 0 0 0 11.040764-1.124843c16.282098 32.131564 55.530455 44.980729 87.662019 28.698631a65.219244 65.219244 0 0 0 28.69863-28.698631 82.913885 82.913885 0 0 0 11.040764 1.124843c47.762551-0.056242 86.470118-38.76381 86.52636-86.526361a17.305272 17.305272 0 0 0-17.305272-17.305272z m-156.39207 98.012735a30.613026 30.613026 0 0 1-6.848562-6.848562 86.675619 86.675619 0 0 0 24.798455-22.479548 86.675619 86.675619 0 0 0 24.798455 22.479548c-9.913758 13.69496-29.051226 16.762319-42.748348 6.848562zM408.167286 210.630579c-38.229509 0-69.221088 30.991579-69.221089 69.221088a17.305272 17.305272 0 0 0 34.610544 0c0-19.115836 15.494708-34.610544 34.610545-34.610544s34.610544 15.494708 34.610544 34.610544a17.305272 17.305272 0 0 0 34.610544 0c0-38.229509-30.991579-69.221088-69.221088-69.221088zM615.830551 210.630579c-38.229509 0-69.221088 30.991579-69.221088 69.221088a17.305272 17.305272 0 0 0 34.610544 0c0-19.115836 15.494708-34.610544 34.610544-34.610544s34.610544 15.494708 34.610544 34.610544a17.305272 17.305272 0 0 0 34.610545 0c0-38.229509-30.991579-69.221088-69.221089-69.221088z"/><path d="M840.799089 887.733961v-86.249476a189.07524 189.07524 0 0 0-55.757587-134.617712l-48.074046-48.074046v-136.279018a247.173365 247.173365 0 0 0 51.915816-150.746225V51.906623C788.876783 23.23395 765.629313-0.004867 736.95664 0.001622a51.915816 51.915816 0 0 0-36.693666 15.200519l-78.410188 78.410188a292.35743 292.35743 0 0 0-219.776956 0L323.734863 15.202141c-20.277453-20.270963-53.148817-20.266637-73.41978 0.010816a51.913653 51.913653 0 0 0-15.200518 36.693666v279.860861a247.173365 247.173365 0 0 0 51.915816 150.746225v136.279018l-14.813313 14.813313a244.112495 244.112495 0 0 1-37.102503-128.785835c0-28.672673-23.243144-51.915816-51.915817-51.915817s-51.915816 23.243144-51.915816 51.915817v27.688435a334.272963 334.272963 0 0 0 65.621592 198.05884 189.97944 189.97944 0 0 0-13.705776 70.951615v86.249477c-36.996509 9.630384-59.181867 47.429425-49.551483 84.425933 7.925815 30.450789 35.391445 51.723295 66.856755 51.783863h622.989797c38.229509 0 69.221088-30.989416 69.223251-69.218925 0-31.56698-21.354706-59.134278-51.917979-67.025482zM724.732629 39.671796a17.305272 17.305272 0 0 1 29.540099 12.234827v154.466859a269.73295 269.73295 0 0 0-99.591841-96.649945l70.051742-70.051741z m-455.00752 12.234827a17.305272 17.305272 0 0 1 29.540099-12.234827l70.051742 70.051741a269.73295 269.73295 0 0 0-99.591841 96.649945V51.906623z m0 279.860861c0-101.703084 73.114775-187.762202 173.052721-215.502554v42.449832a17.305272 17.305272 0 0 0 34.610544 0V109.360126a235.085632 235.085632 0 0 1 69.221089 0v49.354636a17.305272 17.305272 0 0 0 34.610544 0V116.26493c99.937946 27.740351 173.052721 113.799469 173.052721 215.502554a213.785005 213.785005 0 0 1-51.708153 138.442177h-0.207663v0.259579c-92.172206 105.131691-252.118346 115.638155-357.250038 23.465949a253.169642 253.169642 0 0 1-23.465949-23.465949v-0.259579h-0.207663a213.802311 213.802311 0 0 1-51.708153-138.442177z m-103.831633 200.741156v-27.688435a17.305272 17.305272 0 0 1 34.610544 0 278.614881 278.614881 0 0 0 46.724235 153.670816l-8.358446 8.375752a192.722326 192.722326 0 0 0-24.037023 29.297826 299.634297 299.634297 0 0 1-48.93931-163.655959z m78.84282 456.859184H200.50402c-19.115836 0-34.610544-15.494708-34.610544-34.610544s15.494708-34.610544 34.610544-34.610544a17.305272 17.305272 0 0 0 17.305272-17.305272v-101.356979a154.763212 154.763212 0 0 1 45.616698-110.148057l23.604391-23.604391v220.001924c-30.541642 7.923651-51.879043 35.471482-51.915816 67.023319a68.518062 68.518062 0 0 0 9.621731 34.610544z m474.925888 0h-51.915817c-28.672673 0-51.915816-23.243144-51.915816-51.915816v-207.663266h-34.610544v207.663266a85.624323 85.624323 0 0 0 17.755209 51.915816h-173.952595a85.624323 85.624323 0 0 0 17.755209-51.915816v-207.663266h-34.610544v207.663266c0 28.672673-23.243144 51.915816-51.915817 51.915816h-51.915816c-19.115836 0-34.610544-15.494708-34.610544-34.610544s15.494708-34.610544 34.610544-34.610544a17.305272 17.305272 0 0 0 17.305272-17.305272v-383.052199c108.975625 95.399639 271.740362 95.399639 380.715987 0v383.052199a17.305272 17.305272 0 0 0 17.305272 17.305272c19.115836 0 34.610544 15.494708 34.610544 34.610544s-15.494708 34.610544-34.610544 34.610544z m103.831633 0h-44.232276a68.518062 68.518062 0 0 0 9.621731-34.610544c-0.036774-31.551837-21.374174-59.099667-51.915816-67.023319V667.732037l23.604391 23.604391a154.763212 154.763212 0 0 1 45.616697 110.148057v101.356979a17.305272 17.305272 0 0 0 17.305273 17.305272c19.115836 0 34.610544 15.494708 34.610544 34.610544s-15.494708 34.610544-34.610544 34.610544z"/></svg>
     <span id="petToggleLabel">宠物</span>
   </button>
 
-  <div class="toolbar-logo" title="KattyBB Markdown Editor">
-    <svg width="24" height="24" viewBox="0 0 1024 1024" fill="currentColor"><path d="M20.48 327.76192a163.84 163.84 0 0 1 163.84-163.84h655.36a163.84 163.84 0 0 1 163.84 163.84v327.68a163.84 163.84 0 0 1-163.84 163.84H184.32a163.84 163.84 0 0 1-163.84-163.84v-327.68z m163.84-81.92a81.92 81.92 0 0 0-81.92 81.92v327.68a81.92 81.92 0 0 0 81.92 81.92h655.36a81.92 81.92 0 0 0 81.92-81.92v-327.68a81.92 81.92 0 0 0-81.92-81.92H184.32z m68.97664 84.00896a40.96 40.96 0 0 1 45.71136 14.336L389.12 464.24064l90.112-120.13568a40.96 40.96 0 0 1 73.728 24.576v245.76a40.96 40.96 0 0 1-81.92 0v-122.88l-49.152 65.536a41.04192 41.04192 0 0 1-65.536 0l-49.152-65.536v122.88a40.96 40.96 0 1 1-81.92 0v-245.76a40.96 40.96 0 0 1 28.01664-38.87104zM757.76 368.76288a40.96 40.96 0 0 0-81.92 0v146.8416l-12.00128-12.00128a40.96 40.96 0 0 0-57.91744 57.91744l81.92 81.92a40.96 40.96 0 0 0 57.91744 0l81.92-81.92a40.96 40.96 0 0 0-57.91744-57.91744l-12.00128 12.00128V368.72192z"/></svg>
-  </div>
+  <button class="toolbar-logo" id="aboutBtn" type="button" onclick="openAboutModal()" title="关于 KattyBB">
+    <svg class="brand-cat" width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 4l3.6 2.7a8.6 8.6 0 0 1 8.8 0L20 4v7.5a8 8 0 0 1-16 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="9" cy="11" r="1.1" fill="currentColor"/><circle cx="15" cy="11" r="1.1" fill="currentColor"/><path d="M10.8 14.2h2.4l-1.2 1.5z" fill="currentColor"/></svg>
+    <span class="brand-name"><em>Katty</em>BB</span>
+    <span class="brand-ver" id="brandVerChip">v1.15.4</span>
+  </button>
 
   <!-- 工具栏收起/展开。必须是 .toolbar 的最后一个直接子元素：
        收起态用 :not() 白名单隐藏其余子元素，放在别处会被一并隐藏，用户就再也点不到。 -->
@@ -2543,6 +2752,14 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
       <div class="fmt-item" onclick="fmtInsertParagraphBelow()"><span class="fmt-item-text" id="fmtInsBelowText">段落（下方）</span><span class="fmt-item-key"></span></div>
     </div>
   </div>
+</div>
+
+<!-- 多文档标签栏（v1.15.0）：每个标签独立草稿与撤销历史 -->
+<div class="tab-bar" id="tabBar">
+  <div class="tab-list" id="tabList"></div>
+  <button class="tab-new-btn" id="tabNewBtn" type="button" onclick="newTab()" title="新建文档">
+    <svg width="13" height="13" viewBox="0 0 20 20" fill="none"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  </button>
 </div>
 
 <!-- 编辑器主体 -->
@@ -2806,6 +3023,33 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 </div>
 
 <!-- Toast 通知 -->
+<!-- 关于弹窗（v1.14.0）：点击工具栏品牌区打开 -->
+<div class="about-overlay" id="aboutOverlay" onclick="closeAboutModal()">
+  <div class="about-card" role="dialog" aria-modal="true" aria-labelledby="aboutNameText" onclick="event.stopPropagation()">
+    <button class="about-close" type="button" onclick="closeAboutModal()" aria-label="关闭">✕</button>
+    <div class="about-hero">
+      <div class="about-mascot" aria-hidden="true"></div>
+      <div>
+        <div class="about-name" id="aboutNameText"><em>Katty</em>BB<span class="about-sub">Markdown Editor</span></div>
+        <div class="about-tagline" id="aboutTagline">一只猫咪陪你写 Markdown</div>
+      </div>
+    </div>
+    <div class="about-version-row">
+      <span class="about-ver-label" id="aboutVerLabel">当前版本</span>
+      <span class="about-ver" id="aboutVersion">v1.15.4</span>
+      <span class="about-date" id="aboutDate">2026-11-30</span>
+    </div>
+    <div class="about-features" id="aboutFeatures"></div>
+    <div class="about-notes-title" id="aboutNotesTitle">本次更新</div>
+    <ul class="about-notes" id="aboutNotesList"></ul>
+    <div class="about-footer">
+      <button class="about-link-btn" type="button" id="aboutChangelogBtn" onclick="openFullChangelog()">查看完整更新日志</button>
+      <span class="spacer"></span>
+      <button class="fmt-modal-btn primary" type="button" id="aboutGotItBtn" onclick="closeAboutModal()">知道了</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <!-- AI 浮动指令条 -->
@@ -2898,10 +3142,10 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 
 <script src="js/lib/turndown.js"></script>
 <script src="js/lib/turndown-plugin-gfm.js"></script>
-<script src="js/app.js?v=1.13.0"></script>
-<script src="js/ai-bridge.js"></script>
-<script src="js/ai-diff.js"></script>
-<script src="js/ai.js"></script>
+<script src="js/app.js?v=1.15.4"></script>
+<script src="js/ai-bridge.js?v=1.15.4"></script>
+<script src="js/ai-diff.js?v=1.15.4"></script>
+<script src="js/ai.js?v=1.15.4"></script>
 
 <!-- 插入弹窗 -->
 <div class="fmt-modal-overlay" id="fmtModalOverlay" onclick="closeFmtModal()">

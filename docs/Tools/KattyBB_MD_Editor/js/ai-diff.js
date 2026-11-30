@@ -283,9 +283,11 @@
     if (typeof flushUndoPoint === 'function') flushUndoPoint()
     if (typeof fmtAfterEdit === 'function') fmtAfterEdit()
 
+    // close() 会把 current 置空，回调参数必须先取出
     var done = current.onAccept
+    var newText = current.newText
     close()
-    if (done) done(current.newText)
+    if (done) done(newText)
     return true
   }
 

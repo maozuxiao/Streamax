@@ -9,6 +9,19 @@ var statusRight = document.getElementById('statusRight');
 var toastEl = document.getElementById('toast');
 var themeLink = document.getElementById('theme-link');
 
+// ===== localStorage 安全访问 =====
+// 隐私模式 / 禁用 Cookie / 配额满时 localStorage 会抛异常；顶层读取若无保护
+// 会中断整个应用初始化（页面假死）。统一走以下封装，失败时静默降级。
+function storeGet(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function storeSet(key, value) {
+  try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+}
+function storeRemove(key) {
+  try { localStorage.removeItem(key); } catch (e) {}
+}
+
 // ===== 国际化 (i18n) =====
 var i18n = {
   zh: {
@@ -71,6 +84,7 @@ var i18n = {
     noteRemoveFormat: '清除格式',
     noteDefaultColor: '默认颜色',
     noteTransparentColor: '透明',
+    noteOtherColor: '其他颜色',
     noteClear: '清空笔记',
     noteHeading: '标题',
     noteHeadingH1: 'H1',
@@ -96,6 +110,8 @@ var i18n = {
     fileReadError: '读取文件失败',
     remoteLoaded: '远程文档已载入',
     remoteFailed: '远程文档加载失败',
+    remoteTimeout: '远程文档加载超时',
+    remoteTooLarge: '远程文档过大（>5MB），已拒绝加载',
     remoteHostDenied: '该来源不在允许列表中',
     readOnly: '只读',
     toolbarCollapse: '收起工具栏',
@@ -110,6 +126,29 @@ var i18n = {
     mdSaved: '.md 文件已保存',
     dropFileHint: '请拖入 .md 或 .txt 文件',
     autoSaved: '内容已自动保存到本地',
+    printPopupBlocked: '打印窗口被浏览器拦截，请允许弹窗后重试',
+    // 关于弹窗 / 空文档占位
+    aboutTitle: '关于 KattyBB',
+    aboutTagline: '一只猫咪陪你写 Markdown',
+    aboutVerLabel: '当前版本',
+    aboutNotesTitle: '本次更新',
+    aboutChangelog: '查看完整更新日志',
+    aboutGotIt: '知道了',
+    aboutEmptyHint: '空白文档 · 在左侧开始书写，或打开一个 .md 文件',
+    aboutFeatureThemes: '{n} 套主题',
+    aboutFeatureAI: 'AI 辅助写作',
+    aboutFeatureExport: 'HTML / PDF / Word 导出',
+    aboutFeatureRemote: '远程文档阅读',
+    aboutFeatureEmbed: '网页嵌入',
+    aboutNote1: '导出 / 保存 / 打印收纳为单个下拉按钮，工具栏更清爽',
+    aboutNote2: '多文档标签页：独立草稿与撤销历史，打开文件支持多选',
+    aboutNote3: '标签自动保存到本地，旧版草稿自动迁移为第一个标签',
+    aboutNote4: '修复刷新后误打开更新日志、而非正在编辑文档的问题',
+    exportMenu: '导出 / 保存当前文档',
+    exportMenuBtn: '导出 / 保存',
+    newTab: '新建文档',
+    closeTab: '关闭标签',
+    tabsStorageFull: '打开的文档超出本地存储容量，新内容可能不会被持久化',
     // 语言切换
     langSwitch: '切换语言',
     langZh: '中文',
@@ -273,6 +312,8 @@ var i18n = {
     fileReadError: 'Failed to read file',
     remoteLoaded: 'Remote document loaded',
     remoteFailed: 'Failed to load remote document',
+    remoteTimeout: 'Remote document load timed out',
+    remoteTooLarge: 'Remote document too large (>5MB); refused to load',
     remoteHostDenied: 'Source host is not allowed',
     readOnly: 'Read-only',
     toolbarCollapse: 'Collapse toolbar',
@@ -287,6 +328,29 @@ var i18n = {
     mdSaved: '.md file saved',
     dropFileHint: 'Please drop a .md or .txt file',
     autoSaved: 'Content auto-saved locally',
+    printPopupBlocked: 'Print window was blocked. Please allow pop-ups and retry.',
+    // About dialog / empty preview hint
+    aboutTitle: 'About KattyBB',
+    aboutTagline: 'A kitty keeps you company while writing Markdown',
+    aboutVerLabel: 'Version',
+    aboutNotesTitle: "What's new",
+    aboutChangelog: 'Full changelog',
+    aboutGotIt: 'Got it',
+    aboutEmptyHint: 'Blank page · start writing on the left, or open a .md file',
+    aboutFeatureThemes: '{n} themes',
+    aboutFeatureAI: 'AI writing',
+    aboutFeatureExport: 'HTML / PDF / Word export',
+    aboutFeatureRemote: 'Remote docs',
+    aboutFeatureEmbed: 'Web embeds',
+    aboutNote1: 'Export / save / print consolidated into a single dropdown button',
+    aboutNote2: 'Multi-document tabs: separate drafts and undo history, multi-select open',
+    aboutNote3: 'Tabs persist locally; your old single draft is migrated automatically',
+    aboutNote4: 'Fixed refresh reopening the changelog instead of the document being edited',
+    exportMenu: 'Export / save the current document',
+    exportMenuBtn: 'Export / Save',
+    newTab: 'New document',
+    closeTab: 'Close tab',
+    tabsStorageFull: 'Open documents exceed local storage capacity; new content may not be persisted',
     // 语言切换
     langSwitch: 'Switch Language',
     langZh: '中文',
@@ -371,7 +435,7 @@ var i18n = {
   }
 };
 
-var _currentLang = localStorage.getItem('kattybb-lang') || (navigator.language.startsWith('zh') ? 'zh' : 'en');
+var _currentLang = storeGet('kattybb-lang') || (navigator.language.startsWith('zh') ? 'zh' : 'en');
 
 function t(key) {
   return (i18n[_currentLang] && i18n[_currentLang][key]) || i18n.zh[key] || key;
@@ -380,25 +444,35 @@ function t(key) {
 function setLang(lang) {
   if (lang !== 'zh' && lang !== 'en') return;
   _currentLang = lang;
-  localStorage.setItem('kattybb-lang', lang);
+  storeSet('kattybb-lang', lang);
   applyLang();
   showToast(t('langSwitched'));
 }
 
 function applyLang() {
   // 更新按钮 title
-  document.querySelector('button[onclick*="fileInput"]').title = t('openFile');
-  document.querySelector('button[onclick="exportHTML()"]').title = t('exportHTML');
-  document.querySelector('button[onclick="printPreview()"]').title = t('printPDF');
-  document.querySelector('button[onclick="exportWord()"]').title = t('exportWord');
-  document.querySelector('button[onclick="saveMarkdown()"]').title = t('saveMD');
+  var openFileBtn = document.querySelector('button[onclick*="fileInput"]');
+  if (openFileBtn) openFileBtn.title = t('openFile');
+  var exportMenuBtn = document.getElementById('exportMenuBtn');
+  if (exportMenuBtn) exportMenuBtn.title = t('exportMenu');
+  var exportMenuLabel = document.getElementById('exportMenuLabel');
+  if (exportMenuLabel) exportMenuLabel.textContent = t('exportMenuBtn');
+  var exportItemSaveMD = document.getElementById('exportItemSaveMD');
+  if (exportItemSaveMD) exportItemSaveMD.title = t('saveMD');
+  var exportItemHTML = document.getElementById('exportItemHTML');
+  if (exportItemHTML) exportItemHTML.title = t('exportHTML');
+  var exportItemWord = document.getElementById('exportItemWord');
+  if (exportItemWord) exportItemWord.title = t('exportWord');
+  var exportItemPrint = document.getElementById('exportItemPrint');
+  if (exportItemPrint) exportItemPrint.title = t('printPDF');
   var tcb = document.getElementById('toolbarCollapseBtn');
   if (tcb) tcb.title = _toolbarCollapsed ? t('toolbarExpand') : t('toolbarCollapse');
   document.getElementById('viewModeEditor').title = t('viewEditorOnly');
   document.getElementById('viewModeSplit').title = t('viewSplit');
   document.getElementById('viewModePreview').title = t('viewPreviewOnly');
   document.getElementById('syncScrollBtn').title = t('syncScroll');
-  document.querySelector('button[onclick="clearEditor()"]').title = t('clearEditor');
+  var clearEditorBtn = document.querySelector('button[onclick="clearEditor()"]');
+  if (clearEditorBtn) clearEditorBtn.title = t('clearEditor');
   document.querySelector('.toolbar-logo').title = t('logoTitle');
   document.getElementById('tocFloatBtn').title = t('tocTitle');
   // 更新编辑器 placeholder
@@ -466,6 +540,14 @@ function applyLang() {
     if (petLabel) petLabel.textContent = t('petToggleLabel');
     petBtn.title = _petVisible === false ? t('petShow') : t('petHide');
   }
+  // 关于入口提示与空文档占位提示
+  var aboutBtn = document.getElementById('aboutBtn');
+  if (aboutBtn) aboutBtn.title = t('aboutTitle');
+  if (preview) preview.setAttribute('data-empty-hint', t('aboutEmptyHint'));
+  // 多标签栏文案
+  var tabNewBtn = document.getElementById('tabNewBtn');
+  if (tabNewBtn) tabNewBtn.title = t('newTab');
+  renderTabBar();
   // 更新笔记切换按钮
   var noteBtn = document.getElementById('noteToggleBtn');
   if (noteBtn) {
@@ -650,8 +732,8 @@ var themeList = {
   'purple-cesno': { name: 'Purple Cesno', light: 'css/themes/purple-cesno.css', singleMode: true }
 };
 
-var _currentThemeName = localStorage.getItem('kattybb-theme-name') || 'bloom-petal';
-var _currentThemeMode = localStorage.getItem('kattybb-theme-mode') || 'light';
+var _currentThemeName = storeGet('kattybb-theme-name') || 'bloom-petal';
+var _currentThemeMode = storeGet('kattybb-theme-mode') || 'light';
 // 存档里的主题名若已不存在（旧版本主题被移除、或手工写入），回落到默认主题，
 // 否则主题按钮文字、下拉高亮与明暗判断都会因为查不到主题而抛错。
 if (!themeList[_currentThemeName]) _currentThemeName = 'bloom-petal';
@@ -680,9 +762,47 @@ marked.setOptions({
   gfm: true
 });
 
-// ===== Mermaid 初始化（任务9）=====
-if (window.mermaid) {
-  mermaid.initialize({ startOnLoad: false, theme: 'default' });
+// ===== Mermaid 按需加载（v1.15.2）=====
+// 3.3MB 的 mermaid 不再 head 同步加载；检测到 .mermaid 节点时才拉取，
+// 加载完成回调重渲染。CDN 失败置 _mermaidFailed，代码块降级为文本，不无限重试。
+var _mermaidLoading = false;
+var _mermaidFailed = false;
+var _mermaidWaiters = [];
+function loadMermaid(callback) {
+  if (window.mermaid) { if (callback) callback(); return; }
+  if (_mermaidFailed) return;
+  if (callback) _mermaidWaiters.push(callback);
+  if (_mermaidLoading) return;
+  _mermaidLoading = true;
+  var s = document.createElement('script');
+  s.src = 'js/lib/mermaid.min.js';
+  var settled = false;
+  var finish = function(ok) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(t);
+    _mermaidLoading = false;
+    if (ok && window.mermaid) {
+      mermaid.initialize({ startOnLoad: false, theme: 'default' });
+      var w = _mermaidWaiters.slice();
+      _mermaidWaiters.length = 0;
+      w.forEach(function(cb) { cb(); });
+    } else {
+      _mermaidFailed = true;
+      _mermaidWaiters.length = 0;
+    }
+  };
+  var t = setTimeout(function() { finish(false); }, 15000);
+  s.onload = function() { finish(true); };
+  s.onerror = function() { finish(false); };
+  document.head.appendChild(s);
+}
+function ensureMermaidForExport() {
+  if (window.mermaid || _mermaidFailed) return Promise.resolve();
+  return Promise.race([
+    new Promise(function(res) { loadMermaid(res); }),
+    new Promise(function(res) { setTimeout(res, 16000); })
+  ]);
 }
 
 /**
@@ -694,9 +814,21 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
+/**
+ * HTML 属性转义：escapeHtml 不转义引号，不能用于属性上下文。
+ * 所有拼进 HTML 属性的动态值（lang、src、alt 等）必须走这里，防止引号 breakout 注入。
+ */
+function escapeAttr(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 // ===== 自定义 marked renderer（任务6/9）=====
 var renderer = new marked.Renderer();
-var originalCodeRenderer = renderer.code;
 
 // ===== highlight.js 语法高亮（按需加载）=====
 var _hljsLoaded = false;
@@ -718,26 +850,31 @@ function loadHighlightJS(callback) {
   if (_hljsLoaded) { if (callback) callback(); return; }
   if (_hljsLoading) { if (callback) setTimeout(function() { loadHighlightJS(callback); }, 50); return; }
   _hljsLoading = true;
-  
+
   var link = document.createElement('link');
   link.rel = 'stylesheet';
   link.id = 'hljs-theme';
   link.href = getHljsThemeUrl();
   document.head.appendChild(link);
-  
+
   var script = document.createElement('script');
   script.src = 'https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js';
-  script.onload = function() {
-    _hljsLoaded = true;
+  // CDN 被黑洞（onload/onerror 都不触发）时按失败收尾，避免导出永久 await / 50ms 无限轮询
+  var settled = false;
+  var finish = function(ok) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
     _hljsLoading = false;
-    // CDN 异步加载完成后重新渲染，让代码块获得语法高亮
-    updatePreview();
+    if (ok) {
+      _hljsLoaded = true;
+      updatePreview();
+    }
     if (callback) callback();
   };
-  script.onerror = function() {
-    _hljsLoading = false;
-    if (callback) callback();
-  };
+  var timer = setTimeout(function() { finish(false); }, 10000);
+  script.onload = function() { finish(true); };
+  script.onerror = function() { finish(false); };
   document.head.appendChild(script);
 }
 
@@ -753,12 +890,14 @@ renderer.code = function(code, lang) {
     codeLang = lang || '';
   }
   if (codeLang === 'mermaid') {
-    return '<div class="mermaid" data-mermaid-src="' + encodeURIComponent(codeText) + '">' + codeText + '</div>';
+    // 内容必须转义：mermaid 读取时会解码实体，转义不影响图表渲染，
+    // 但可阻断围栏内容里夹带 <svg/onload=...> 之类的 HTML 注入。
+    return '<div class="mermaid" data-mermaid-src="' + encodeURIComponent(codeText) + '">' + escapeHtml(codeText) + '</div>';
   }
   
   var langLabel = codeLang ? '<span class="code-lang-label">' + escapeHtml(codeLang) + '</span>' : '';
-  var langAttr = codeLang ? ' data-lang="' + escapeHtml(codeLang) + '"' : '';
-  var langClass = codeLang ? ' class="language-' + codeLang + '"' : '';
+  var langAttr = codeLang ? ' data-lang="' + escapeAttr(codeLang) + '"' : '';
+  var langClass = codeLang ? ' class="language-' + escapeAttr(codeLang) + '"' : '';
   var highlightedCode = '';
   
   // 尝试使用 highlight.js 进行语法高亮
@@ -768,7 +907,7 @@ renderer.code = function(code, lang) {
         ? window.hljs.highlight(codeText, { language: codeLang, ignoreIllegals: true })
         : window.hljs.highlightAuto(codeText);
       highlightedCode = result.value;
-      langClass = ' class="hljs language-' + codeLang + '"';
+      langClass = ' class="hljs language-' + escapeAttr(codeLang) + '"';
     } catch (e) {
       highlightedCode = escapeHtml(codeText);
     }
@@ -966,28 +1105,37 @@ renderer.table = function(token) {
   return '<div class="table-scroll-wrapper"><table>\n<thead>\n' + header + '</thead>\n' + body + '\n</table>\n</div>';
 };
 
+// 围栏闭合判定：同类字符且长度 ≥ 开栏（CommonMark 允许用更长围栏闭合）。
+// 旧实现要求严格等长，```` 开 ``` 关时状态机卡死、后续标题全部丢失。
+function isFenceClose(line, open) {
+  var t = line.trim();
+  if (!open || !t) return false;
+  var ch = open.charAt(0);
+  if (t.length < open.length) return false;
+  for (var i = 0; i < t.length; i++) if (t.charAt(i) !== ch) return false;
+  return true;
+}
+
 // 从文本中提取标题，排除 fenced/indented 代码块内的内容
+// 围栏开/闭状态转移（extractHeadings / getEditorHeadings 共用，消除重复状态机）
+function fenceDelimiter(line, st) {
+  var m = line.match(/^(```+|~~~+)/);
+  if (!m) return false;
+  if (!st.inFenced) { st.inFenced = true; st.fenceChar = m[1]; }
+  else if (isFenceClose(line, st.fenceChar)) { st.inFenced = false; st.fenceChar = ''; }
+  return true;
+}
+
 function extractHeadings(text) {
   var lines = text.split('\n');
   var result = [];
-  var inFencedBlock = false;
-  var fenceChar = '';
+  var st = { inFenced: false, fenceChar: '' };
 
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    var fenceMatch = line.match(/^(```+|~~~+)/);
-    if (fenceMatch) {
-      if (!inFencedBlock) {
-        inFencedBlock = true;
-        fenceChar = fenceMatch[1];
-      } else if (line.trim() === fenceChar) {
-        inFencedBlock = false;
-        fenceChar = '';
-      }
-      continue;
-    }
+    if (fenceDelimiter(line, st)) continue;
 
-    if (!inFencedBlock && !line.match(/^( {4}|\t)/)) {
+    if (!st.inFenced && !line.match(/^( {4}|\t)/)) {
       var headingMatch = line.match(/^#{1,6}\s+.+$/);
       if (headingMatch) {
         result.push(line);
@@ -1011,7 +1159,7 @@ function processHighlight(text) {
 
     if (inFencedBlock) {
       var fenceMatch = line.match(/^(```+|~~~+)/);
-      if (fenceMatch && line.trim() === fenceChar) {
+      if (fenceMatch && isFenceClose(line, fenceChar)) {
         inFencedBlock = false;
         fenceChar = '';
       }
@@ -1082,10 +1230,6 @@ function processHighlight(text) {
 
 var _mathExpressions = [];
 
-function mathPlaceholder(type, index) {
-  return '<span class="math-placeholder-' + type + '" data-index="' + index + '"></span>';
-}
-
 function processMath(text) {
   _mathExpressions = [];
   
@@ -1101,7 +1245,7 @@ function processMath(text) {
 
     if (inFencedBlock) {
       var fenceMatch = line.match(/^(```+|~~~+)/);
-      if (fenceMatch && line.trim() === fenceChar) {
+      if (fenceMatch && isFenceClose(line, fenceChar)) {
         inFencedBlock = false;
         fenceChar = '';
       }
@@ -1126,7 +1270,7 @@ function processMath(text) {
         blockMathLines.push(line.substring(0, blockEnd));
         var mathContent = blockMathLines.join('\n');
         _mathExpressions.push({ type: 'block', content: mathContent });
-        result.push('<!--MATH_BLOCK:' + (_mathExpressions.length - 1) + '-->');
+        result.push('<div data-math-ph="b' + (_mathExpressions.length - 1) + '"></div>');
         inBlockMath = false;
         blockMathLines = [];
         
@@ -1174,11 +1318,11 @@ function processMath(text) {
             // 必须作为行内公式处理；否则块级占位符会切断表格/段落结构。
             _mathExpressions.push({ type: 'inline', content: mathContent });
             if (beforeBlock.trim()) result.push(beforeBlock);
-            result.push('<!--MATH_INLINE:' + (_mathExpressions.length - 1) + '-->');
+            result.push('<span data-math-ph="i' + (_mathExpressions.length - 1) + '"></span>');
             if (afterBlock.trim()) result.push(afterBlock);
           } else {
             _mathExpressions.push({ type: 'block', content: mathContent });
-            result.push('<!--MATH_BLOCK:' + (_mathExpressions.length - 1) + '-->');
+            result.push('<div data-math-ph="b' + (_mathExpressions.length - 1) + '"></div>');
           }
         } else {
           if (beforeBlock.trim()) result.push(beforeBlock);
@@ -1251,7 +1395,7 @@ function processMath(text) {
           var content = line.substring(j + 1, contentEnd);
           if (content.length > 0 && !content.includes('$')) {
             _mathExpressions.push({ type: 'inline', content: content });
-            processedLine += '<!--MATH_INLINE:' + (_mathExpressions.length - 1) + '-->';
+            processedLine += '<span data-math-ph="i' + (_mathExpressions.length - 1) + '"></span>';
             j = contentEnd;
             continue;
           }
@@ -1265,7 +1409,7 @@ function processMath(text) {
   
   if (inBlockMath && blockMathLines.length > 0) {
     _mathExpressions.push({ type: 'block', content: blockMathLines.join('\n') });
-    result.push('<!--MATH_BLOCK:' + (_mathExpressions.length - 1) + '-->');
+    result.push('<div data-math-ph="b' + (_mathExpressions.length - 1) + '"></div>');
   }
   
   return result.join('\n');
@@ -1602,29 +1746,6 @@ function renderFootnotesInPreview() {
   // 初始化全局脚注交互（通过 initFootnoteInteraction 处理）
 }
 
-function updateTooltipPositionAbove(target, tooltip) {
-  var rect = target.getBoundingClientRect();
-  var tooltipRect = tooltip.getBoundingClientRect();
-  
-  // 在目标上方显示
-  var x = rect.left + rect.width / 2 - tooltip.offsetWidth / 2;
-  var y = rect.top - tooltip.offsetHeight - 8;
-  
-  // 边界检查
-  if (x < 10) x = 10;
-  if (x + tooltip.offsetWidth > window.innerWidth - 10) {
-    x = window.innerWidth - tooltip.offsetWidth - 10;
-  }
-  
-  if (y < 10) {
-    // 如果上方空间不够，显示在下方
-    y = rect.bottom + 8;
-  }
-  
-  tooltip.style.left = x + 'px';
-  tooltip.style.top = y + 'px';
-}
-
 // 预处理 Markdown：剥离 YAML、处理 [TOC] 和 ==高亮==（任务6/10）
 function preprocessMarkdown(text) {
   // 剥离 YAML front matter（任务10）
@@ -1665,18 +1786,284 @@ function preprocessMarkdown(text) {
   return text;
 }
 
-// ===== 从 localStorage 恢复内容 =====
-const savedContent = localStorage.getItem('bloom-editor-content');
-const savedFileName = localStorage.getItem('bloom-editor-filename');
-if (savedContent) {
-  editor.value = savedContent;
-  resetUndo(); // 存档恢复为程序化赋值，需重置撤销基准，避免一次撤销清空整篇
-  fileNameEl.textContent = savedFileName || t('unnamed');
-  // 如果恢复的文件名不是未命名/未打开，说明之前打开过本地文件（兼容中英文历史数据）
-  if (savedFileName && ['未命名','未打开文件','Untitled','No file open'].indexOf(savedFileName) === -1) {
-    window._openedFileName = savedFileName.replace(/\.(md|markdown|txt|text)$/i, '');
+// ===== 多文档标签页（v1.15.0）=====
+// 单编辑器 + 状态换入换出：每个标签持有独立的内容、文件名、撤销/重做栈、
+// 远程基准与只读态、滚动位置；主题/语言/视图偏好等仍全局共享。
+var _tabs = [];
+var _activeTabId = null;
+var _tabSeq = 0;
+var _tabsBootDone = false;   // 视图模式变量完成初始化后才允许切标签时改视图
+var _tabsPersistTimer = null;
+var _tabsStorageWarned = false;
+var _lastPersistedActiveId = null; // 最近一个「非临时」活动标签，供临时标签激活时保持存档指针不变
+
+var TAB_ICON_DOC = '<svg width="12" height="12" viewBox="0 0 20 20" fill="none"><path d="M4 2h8.5L16 5.5V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 2v4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+var TAB_ICON_LINK = '<svg width="12" height="12" viewBox="0 0 20 20" fill="none"><path d="M8.5 11.5a3.5 3.5 0 0 0 5 .3l2.5-2.5a3.5 3.5 0 0 0-5-5L9.6 5.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M11.5 8.5a3.5 3.5 0 0 0-5-.3L4 10.7a3.5 3.5 0 0 0 5 5l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+var TAB_ICON_LOCK = '<svg width="12" height="12" viewBox="0 0 20 20" fill="none"><rect x="4.5" y="8.5" width="11" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M7 8.5V6a3 3 0 0 1 6 0v2.5" stroke="currentColor" stroke-width="1.5"/></svg>';
+
+function _newTabId() { return 't' + (++_tabSeq) + '_' + Date.now().toString(36); }
+function _tabById(id) {
+  for (var i = 0; i < _tabs.length; i++) if (_tabs[i].id === id) return _tabs[i];
+  return null;
+}
+function _activeTab() { return _tabById(_activeTabId); }
+
+/** 把编辑器当前 live 状态结算进活动标签（切换/关闭/持久化前调用） */
+function _captureActiveTab() {
+  var tab = _activeTab();
+  if (!tab) return;
+  flushUndoPoint();
+  tab.content = editor.value;
+  tab.undo = _undoStack.slice();
+  tab.redo = _redoStack.slice();
+  tab.editorScroll = editor.scrollTop;
+  tab.previewScroll = previewPanel.scrollTop;
+}
+
+/** 把标签状态换入编辑器。视图模式仅在启动完成后处理（_viewMode 声明在后方） */
+function _restoreTab(tab) {
+  editor.value = tab.content;
+  editor.readOnly = !!tab.ro;
+  var displayName = tab.name || t('unnamed');
+  fileNameEl.textContent = tab.ro ? displayName + ' · ' + t('readOnly') : displayName;
+  window._openedFileName = tab.openedName || '';
+  if (tab.remoteUrl) {
+    try {
+      var b = remoteBaseOf(new URL(tab.remoteUrl, location.href));
+      _remoteBase = b.base;
+      _remoteRoot = b.root;
+    } catch (e) { _remoteBase = ''; _remoteRoot = ''; }
+    _remoteReadOnly = !!tab.ro;
+  } else {
+    resetRemoteState();
+  }
+  if (_undoDebounce) { clearTimeout(_undoDebounce); _undoDebounce = null; }
+  _undoStack = (tab.undo && tab.undo.length) ? tab.undo.slice() : [tab.content];
+  _redoStack = tab.redo ? tab.redo.slice() : [];
+  _lastContent = tab.content;
+  if (_tabsBootDone) {
+    // 只读标签强制仅预览；不写 localStorage，不改用户的视图偏好
+    _viewMode = tab.ro ? 'preview' : (storeGet('kattybb-view-mode') || 'split');
+    applyViewMode();
   }
 }
+
+function renderTabBar() {
+  var list = document.getElementById('tabList');
+  if (!list) return;
+  list.innerHTML = '';
+  _tabs.forEach(function(tb) {
+    var item = document.createElement('div');
+    item.className = 'tab-item' + (tb.id === _activeTabId ? ' active' : '');
+    item.title = (tb.name || t('unnamed')) + (tb.ro ? ' · ' + t('readOnly') : '');
+    item.onclick = function() { switchTab(tb.id); };
+    item.onauxclick = function(e) { if (e.button === 1) { e.preventDefault(); closeTab(tb.id); } };
+    var icon = document.createElement('span');
+    icon.className = 'tab-icon';
+    icon.innerHTML = tb.ro ? TAB_ICON_LOCK : (tb.remoteUrl ? TAB_ICON_LINK : TAB_ICON_DOC);
+    var name = document.createElement('span');
+    name.className = 'tab-name';
+    name.textContent = tb.name || t('unnamed');
+    var close = document.createElement('button');
+    close.className = 'tab-close';
+    close.type = 'button';
+    close.title = t('closeTab');
+    close.innerHTML = '&times;';
+    close.onclick = function(e) { e.stopPropagation(); closeTab(tb.id); };
+    item.appendChild(icon);
+    item.appendChild(name);
+    item.appendChild(close);
+    list.appendChild(item);
+  });
+  var act = list.querySelector('.tab-item.active');
+  if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+/** 持久化全部标签。immediate=true 立即写；否则防抖 400ms（输入高频调用）。
+ *  临时标签（只读远程参考视图，如更新日志）不入库、不抢占活动指针，
+ *  避免在别的浏览器标签打开参考文档后，编辑页刷新被劫持到参考文档。 */
+function persistTabs(immediate) {
+  var write = function() {
+    _tabsPersistTimer = null;
+    var list = _tabs.filter(function(tb) { return !tb.ephemeral; });
+    if (!list.length) return; // 仅剩临时标签时不覆盖已有存档
+    var activeId = _activeTabId;
+    var act = _tabById(activeId);
+    if (!act || act.ephemeral) activeId = _lastPersistedActiveId;
+    var found = false;
+    for (var i = 0; i < list.length; i++) if (list[i].id === activeId) { found = true; break; }
+    if (!found) activeId = list[0].id;
+    _lastPersistedActiveId = activeId;
+    var data = {
+      tabs: list.map(function(tb) {
+        return { id: tb.id, name: tb.name, content: tb.content, remoteUrl: tb.remoteUrl, ro: tb.ro, openedName: tb.openedName };
+      }),
+      active: activeId
+    };
+    var ok = storeSet('kattybb-tabs', JSON.stringify(data));
+    storeSet('kattybb-active-tab', activeId);
+    if (!ok && !_tabsStorageWarned) {
+      _tabsStorageWarned = true;
+      showToast(t('tabsStorageFull'));
+    }
+  };
+  if (immediate) {
+    if (_tabsPersistTimer) { clearTimeout(_tabsPersistTimer); _tabsPersistTimer = null; }
+    write();
+  } else if (!_tabsPersistTimer) {
+    _tabsPersistTimer = setTimeout(write, 400);
+  }
+}
+
+function switchTab(id) {
+  if (id === _activeTabId) return;
+  var tab = _tabById(id);
+  if (!tab) return;
+  _captureActiveTab();
+  _activeTabId = id;
+  _restoreTab(tab);
+  updatePreviewNow();
+  updateStatus();
+  renderTabBar();
+  if (!tab.ephemeral) {
+    _lastPersistedActiveId = id;
+    storeSet('kattybb-active-tab', id);
+  }
+  editor.scrollTop = tab.editorScroll || 0;
+  previewPanel.scrollTop = tab.previewScroll || 0;
+}
+
+function createTab(opts) {
+  opts = opts || {};
+  var tab = {
+    id: _newTabId(),
+    name: opts.name || '',
+    content: opts.content || '',
+    remoteUrl: opts.remoteUrl || '',
+    ro: !!opts.ro,
+    ephemeral: !!opts.ephemeral,
+    openedName: opts.openedName || '',
+    undo: null, redo: null,
+    editorScroll: 0, previewScroll: 0
+  };
+  _tabs.push(tab);
+  _captureActiveTab();
+  _activeTabId = tab.id;
+  _restoreTab(tab);
+  updatePreviewNow();
+  updateStatus();
+  renderTabBar();
+  persistTabs(true);
+  return tab;
+}
+
+function newTab() {
+  createTab({});
+  editor.focus();
+}
+
+function closeTab(id) {
+  var idx = -1;
+  for (var i = 0; i < _tabs.length; i++) if (_tabs[i].id === id) { idx = i; break; }
+  if (idx === -1) return;
+  var wasActive = (id === _activeTabId);
+  if (wasActive) _captureActiveTab();
+  _tabs.splice(idx, 1);
+  if (!_tabs.length) { createTab({}); return; }  // 始终保留至少一个标签
+  if (wasActive) {
+    var next = _tabs[Math.min(idx, _tabs.length - 1)];
+    _activeTabId = next.id;
+    _restoreTab(next);
+    updatePreviewNow();
+    updateStatus();
+  }
+  renderTabBar();
+  persistTabs(true);
+}
+
+/**
+ * 以新标签打开文档。远程文档按 URL 复用已有标签（刷新内容），本地文件总是新标签。
+ */
+function openFileAsTab(content, fileName, remoteUrl, ro) {
+  if (remoteUrl) {
+    var exist = null;
+    for (var i = 0; i < _tabs.length; i++) {
+      if (_tabs[i].remoteUrl === remoteUrl) { exist = _tabs[i]; break; }
+    }
+    if (exist) {
+      exist.content = content;
+      exist.ro = !!ro;
+      exist.ephemeral = !!ro;
+      exist.name = fileName;
+      // 远程内容刷新属于外部替换：撤销基准重置为新内容
+      exist.undo = null;
+      exist.redo = null;
+      if (exist.id === _activeTabId) {
+        _restoreTab(exist);
+        updatePreviewNow();
+        updateStatus();
+        renderTabBar();
+        persistTabs(true);
+      } else {
+        switchTab(exist.id);
+      }
+      return exist;
+    }
+  }
+  return createTab({
+    content: content,
+    name: fileName,
+    remoteUrl: remoteUrl || '',
+    ro: ro,
+    ephemeral: !!ro, // 只读远程 = 临时参考视图，不持久化
+    openedName: (fileName || '').replace(/\.(md|markdown|txt|text)$/i, '')
+  });
+}
+
+/** 启动：恢复持久化标签；无标签数据时把旧版单草稿迁移为第一个标签 */
+function initTabs() {
+  var loaded = null;
+  var raw = storeGet('kattybb-tabs');
+  if (raw) { try { loaded = JSON.parse(raw); } catch (e) { loaded = null; } }
+  if (loaded && Array.isArray(loaded.tabs) && loaded.tabs.length) {
+    // 丢弃历史误存的只读远程标签（参考视图不应持久化），并保留可编辑文档
+    _tabs = loaded.tabs.filter(function(tb) {
+      return tb && typeof tb.id === 'string' && typeof tb.content === 'string' && !(tb.ro && tb.remoteUrl);
+    });
+    if (!_tabs.length) loaded = null;
+  }
+  if (loaded && _tabs.length) {
+    _activeTabId = (loaded.active && _tabById(loaded.active)) ? loaded.active : _tabs[0].id;
+  } else {
+    var savedContent = storeGet('bloom-editor-content');
+    var savedFileName = storeGet('bloom-editor-filename');
+    var name = '', openedName = '';
+    if (savedFileName && ['未命名', '未打开文件', 'Untitled', 'No file open'].indexOf(savedFileName) === -1) {
+      name = savedFileName;
+      openedName = savedFileName.replace(/\.(md|markdown|txt|text)$/i, '');
+    }
+    _tabs = [{
+      id: _newTabId(), name: name, content: savedContent || '',
+      remoteUrl: '', ro: false, openedName: openedName,
+      undo: null, redo: null, editorScroll: 0, previewScroll: 0
+    }];
+    _activeTabId = _tabs[0].id;
+  }
+  _restoreTab(_activeTab());
+  _lastPersistedActiveId = _activeTabId;
+  renderTabBar();
+  persistTabs(true); // 启动即落盘（含旧草稿迁移结果）
+}
+
+// 关闭页面前把防抖窗口内的标签数据落盘
+window.addEventListener('beforeunload', function() {
+  var tb = _activeTab();
+  if (tb) tb.content = editor.value;
+  persistTabs(true);
+});
+
+// ===== 从 localStorage 恢复内容 =====
+initTabs();
 // 初始化渲染必须容错：此处一旦抛异常，后面的输入监听、远程文档引导、笔记模式、
 // 工具栏与 i18n 初始化都不会执行，页面看起来「预览永久空白且输入无反应」。
 try {
@@ -1719,7 +2106,7 @@ var _remoteForcePreview = false
 })()
 
 // ===== 初始化视图模式和宽屏状态 =====
-var _isWideScreen = localStorage.getItem('kattybb-wide-screen') === 'true';
+var _isWideScreen = storeGet('kattybb-wide-screen') === 'true';
 applyViewMode();
 var wideBtnInit = document.getElementById('wideScreenBtn');
 if (wideBtnInit) {
@@ -1769,33 +2156,39 @@ editor.addEventListener('input', function() {
   }, 200);
 });
 
-// ===== 打开本地文件 =====
+// ===== 打开本地文件（支持多选，每个文件一个标签）=====
 fileInput.addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-
-  const reader = new FileReader();
-  reader.onload = (event) => {
-    resetRemoteState(); // 打开本地文件，清掉上一个远程文档的基准
-    editor.value = event.target.result;
-    resetUndo(); // 打开文件为外部替换，重置撤销基准
-    fileNameEl.textContent = file.name;
-    window._openedFileName = file.name.replace(/\.(md|markdown|txt|text)$/i, '');
-    saveToStorage();
-    updatePreviewNow();
-    updateStatus();
-    showToast(t('fileOpened') + ': ' + file.name);
-  };
-  reader.onerror = () => showToast(t('fileReadError'));
-  reader.readAsText(file);
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  files.forEach((file) => loadDroppedFile(file));
   fileInput.value = '';
 });
 
 // ===== 持久化到 localStorage =====
+// 每次按键同步全量写盘会卡主线程，改为防抖 500ms；关页/切后台强制 flush 不丢最后输入。
+var _saveTimer = null;
 function saveToStorage() {
-  localStorage.setItem('bloom-editor-content', editor.value);
-  localStorage.setItem('bloom-editor-filename', fileNameEl.textContent);
+  var tb = _activeTab();
+  if (tb) tb.content = editor.value;
+  if (_saveTimer) clearTimeout(_saveTimer);
+  _saveTimer = setTimeout(flushSaveToStorage, 500);
+  if (tb) persistTabs(false);
 }
+function flushSaveToStorage() {
+  if (_saveTimer) { clearTimeout(_saveTimer); _saveTimer = null; }
+  var tb = _activeTab();
+  if (tb) tb.content = editor.value;
+  // 只读临时标签（如更新日志）不写本地草稿，避免覆盖正在编辑的文档
+  if (!tb || !tb.ephemeral) {
+    storeSet('bloom-editor-content', editor.value);
+    storeSet('bloom-editor-filename', fileNameEl.textContent);
+  }
+  persistTabs(true);
+}
+window.addEventListener('beforeunload', flushSaveToStorage);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'hidden') flushSaveToStorage();
+});
 
 // ===== 富文本粘贴：剪贴板 HTML -> Markdown 转换 =====
 var _turndownService = null;
@@ -1932,7 +2325,7 @@ function selectTheme(themeName) {
   if (!theme) { showToast(t('themeUnavailable')); return; }
   _currentThemeName = themeName;
   // 存档失败（隐私模式 / 配额已满）不能连累主题切换本身，否则点了毫无反应
-  try { localStorage.setItem('kattybb-theme-name', themeName); } catch (e) {}
+  try { storeSet('kattybb-theme-name', themeName); } catch (e) {}
   applyTheme();
   updateThemeUI();
   showToast(t('themeSwitched') + ': ' + theme.name);
@@ -1947,7 +2340,7 @@ function setThemeMode(mode) {
     return;
   }
   _currentThemeMode = mode;
-  try { localStorage.setItem('kattybb-theme-mode', mode); } catch (e) {}
+  try { storeSet('kattybb-theme-mode', mode); } catch (e) {}
   applyTheme();
   updateThemeUI();
   showToast(mode === 'dark' ? t('darkMode') : t('lightMode'));
@@ -2128,6 +2521,33 @@ function _lockPreviewUpdate() { _previewUpdateDepth++; }
 function _unlockPreviewUpdate() { if (_previewUpdateDepth > 0) _previewUpdateDepth--; }
 function _isPreviewUpdating() { return _previewUpdateDepth > 0; }
 
+// 重建预览 HTML 时保留已加载的 iframe：先移到离屏持有器（保持 contentWindow 存活），
+// 重建后按 src 移回，避免 Sketchfab/YouTube 等嵌入每次防抖渲染都重新加载。
+function setPreviewHtml(html) {
+  var holder = document.createElement('div');
+  holder.style.display = 'none';
+  document.body.appendChild(holder);
+  var saved = [];
+  preview.querySelectorAll('iframe[src]').forEach(function(f) {
+    saved.push({ src: f.getAttribute('src'), node: f });
+    holder.appendChild(f);
+  });
+  preview.innerHTML = html;
+  if (saved.length) {
+    var fresh = preview.querySelectorAll('iframe[src]');
+    saved.forEach(function(s) {
+      for (var i = 0; i < fresh.length; i++) {
+        if (fresh[i].getAttribute('src') === s.src && fresh[i].parentNode) {
+          fresh[i].parentNode.replaceChild(s.node, fresh[i]);
+          fresh[i] = s.node;
+          break;
+        }
+      }
+    });
+  }
+  holder.remove();
+}
+
 function updatePreview() {
   var scrollTop = previewPanel.scrollTop;
   
@@ -2135,17 +2555,17 @@ function updatePreview() {
   
   var processed = preprocessMarkdown(editor.value);
   // 清洗必须在 innerHTML 之前：img 的 onerror 在插入 DOM 的瞬间就会触发，事后清理来不及
-  preview.innerHTML = sanitizeMdHtml(marked.parse(processed, { renderer: renderer }));
+  setPreviewHtml(sanitizeMdHtml(marked.parse(processed, { renderer: renderer })));
   renderFootnotesInPreview();
   renderKaTeX();
   updateTocFloat();
   // 修正内部锚点链接（容错匹配标题 id），并绑定一次性点击平滑滚动
   fixInternalAnchors(preview);
   
-  // mermaid.run 是异步的，纳入锁计数管理
-  if (window.mermaid) {
-    var mermaidNodes = preview.querySelectorAll('.mermaid');
-    if (mermaidNodes.length > 0) {
+  // mermaid.run 是异步的，纳入锁计数管理；未加载时按需拉取后重渲染
+  var mermaidNodes = preview.querySelectorAll('.mermaid');
+  if (mermaidNodes.length > 0) {
+    if (window.mermaid) {
       _lockPreviewUpdate();
       var mermaidPromise = mermaid.run({ nodes: mermaidNodes });
       if (mermaidPromise && typeof mermaidPromise.then === 'function') {
@@ -2157,6 +2577,8 @@ function updatePreview() {
       } else {
         _unlockPreviewUpdate();
       }
+    } else if (!_mermaidFailed) {
+      loadMermaid(function() { updatePreview(); });
     }
   }
   
@@ -2176,48 +2598,33 @@ function renderKaTeX() {
   var preview = document.getElementById('preview');
   if (!preview) return;
   
-  // 使用树遍历查找 HTML 注释节点
-  var walker = document.createTreeWalker(preview, NodeFilter.SHOW_COMMENT, null, false);
-  var comments = [];
-  
-  while (walker.nextNode()) {
-    comments.push(walker.currentNode);
-  }
-  
-  comments.forEach(function(comment) {
-    var text = comment.nodeValue.trim();
-    
-    // 匹配行内公式注释
-    var inlineMatch = text.match(/^MATH_INLINE:(\d+)$/);
-    if (inlineMatch) {
-      var idx = parseInt(inlineMatch[1]);
-      if (_mathExpressions[idx] && _mathExpressions[idx].type === 'inline') {
-        var span = document.createElement('span');
-        span.className = 'katex-inline';
-        try {
-          katex.render(_mathExpressions[idx].content, span, { throwOnError: false });
-        } catch (e) {
-          span.textContent = '$' + _mathExpressions[idx].content + '$';
-        }
-        comment.parentNode.replaceChild(span, comment);
+  // 查找 MATH 占位元素（data-math-ph）。不用 HTML 注释做占位：
+  // DOMPurify 会删除注释节点，改用 span/div + data 属性才能通过清洗。
+  var phNodes = preview.querySelectorAll('[data-math-ph]');
+  phNodes.forEach(function(node) {
+    var v = node.getAttribute('data-math-ph') || '';
+    var kind = v.charAt(0);
+    var idx = parseInt(v.slice(1), 10);
+    var expr = _mathExpressions[idx];
+    if (!expr) return;
+    if (kind === 'i' && expr.type === 'inline') {
+      var span = document.createElement('span');
+      span.className = 'katex-inline';
+      try {
+        katex.render(expr.content, span, { throwOnError: false });
+      } catch (e) {
+        span.textContent = '$' + expr.content + '$';
       }
-      return;
-    }
-    
-    // 匹配块级公式注释
-    var blockMatch = text.match(/^MATH_BLOCK:(\d+)$/);
-    if (blockMatch) {
-      var idx = parseInt(blockMatch[1]);
-      if (_mathExpressions[idx] && _mathExpressions[idx].type === 'block') {
-        var div = document.createElement('div');
-        div.className = 'katex-block';
-        try {
-          katex.render(_mathExpressions[idx].content, div, { displayMode: true, throwOnError: false });
-        } catch (e) {
-          div.textContent = '$$' + _mathExpressions[idx].content + '$$';
-        }
-        comment.parentNode.replaceChild(div, comment);
+      node.parentNode.replaceChild(span, node);
+    } else if (kind === 'b' && expr.type === 'block') {
+      var div = document.createElement('div');
+      div.className = 'katex-block';
+      try {
+        katex.render(expr.content, div, { displayMode: true, throwOnError: false });
+      } catch (e) {
+        div.textContent = '$$' + expr.content + '$$';
       }
+      node.parentNode.replaceChild(div, node);
     }
   });
   
@@ -2257,6 +2664,7 @@ function renderKaTeX() {
  * 更新悬浮目录按钮和面板
  * 如果文档有标题则显示按钮，否则隐藏
  */
+var _tocFloatSig = null;
 function updateTocFloat() {
   var btn = document.getElementById('tocFloatBtn');
   var content = document.getElementById('tocFloatContent');
@@ -2264,10 +2672,16 @@ function updateTocFloat() {
 
   if (!headings || headings.length === 0) {
     btn.classList.add('hidden');
+    _tocFloatSig = null;
     return;
   }
 
   btn.classList.remove('hidden');
+
+  // 标题集合未变化时不重建 DOM（每次防抖渲染都全量重解析+重建开销大）
+  var sig = headings.join('\n');
+  if (sig === _tocFloatSig) return;
+  _tocFloatSig = sig;
 
   var tocHtml = '<ul>';
   // 重名标题必须带上「第几次出现」：光靠 slug 只能定位到第一个同名标题
@@ -2497,23 +2911,28 @@ function toggleTocFloat() {
  */
 function initTocScroll() {
   var previewPanel = document.getElementById('previewPanel');
+  var raf = 0;
   previewPanel.addEventListener('scroll', function() {
-    var headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
-    var tocLinks = document.querySelectorAll('.toc-float-content a');
-    if (headings.length === 0 || tocLinks.length === 0) return;
+    if (raf) return; // rAF 节流：一帧最多算一次，避免每次 scroll 全量回流
+    raf = requestAnimationFrame(function() {
+      raf = 0;
+      var headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
+      var tocLinks = document.querySelectorAll('.toc-float-content a');
+      if (headings.length === 0 || tocLinks.length === 0) return;
 
-    var currentHeading = null;
-    var panelTop = previewPanel.getBoundingClientRect().top + 100;
+      var currentHeading = null;
+      var panelTop = previewPanel.getBoundingClientRect().top + 100;
 
-    headings.forEach(function(h) {
-      var rect = h.getBoundingClientRect();
-      if (rect.top <= panelTop) {
-        currentHeading = h.id;
-      }
-    });
+      headings.forEach(function(h) {
+        var rect = h.getBoundingClientRect();
+        if (rect.top <= panelTop) {
+          currentHeading = h.id;
+        }
+      });
 
-    tocLinks.forEach(function(link) {
-      link.classList.toggle('active', link.getAttribute('href') === '#' + currentHeading);
+      tocLinks.forEach(function(link) {
+        link.classList.toggle('active', link.getAttribute('href') === '#' + currentHeading);
+      });
     });
   });
 }
@@ -2531,8 +2950,14 @@ function initAnchorClick() {
     }
     
     e.preventDefault();
-    // 与目录跳转走同一条路径：预览 + 编辑器一起跳，且期间关掉同步滚动
-    jumpToHeading(a.getAttribute('href').substring(1));
+    // 与目录跳转走同一条路径：预览 + 编辑器一起跳，且期间关掉同步滚动。
+    // 重名标题：按同 href 在目录内的前序计数补 occ，避免总跳第一个
+    var slug = a.getAttribute('href').substring(1);
+    var occ = 0;
+    var scope = a.closest('.toc') || a.closest('.toc-float-content') || preview;
+    var same = scope.querySelectorAll('a[href="#' + slug + '"]');
+    for (var i = 0; i < same.length; i++) { if (same[i] === a) { occ = i; break; } }
+    jumpToHeading(slug, occ);
   });
 }
 
@@ -2564,10 +2989,13 @@ function updateStatus() {
 }
 
 // ===== Toast 通知 =====
+var _toastTimer = null;
 function showToast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
-  setTimeout(function() { toastEl.classList.remove('show'); }, 2500);
+  // 清理上一条的定时器，避免连续 toast 被旧定时器提前关闭
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function() { toastEl.classList.remove('show'); }, 2500);
 }
 
 // ===== 清空编辑器 =====
@@ -2581,9 +3009,13 @@ function clearEditor() {
   resetUndo(); // 清空为外部替换，重置撤销基准（清空本身不可被撤销恢复）
   fileNameEl.textContent = t('noFileOpen');
   window._openedFileName = '';
+  // 多标签：清空只作用于活动标签，其余标签不受影响
+  var tb = _activeTab();
+  if (tb) { tb.name = ''; tb.openedName = ''; tb.remoteUrl = ''; tb.ro = false; tb.content = ''; }
   saveToStorage();
   updatePreviewNow();
   updateStatus();
+  renderTabBar();
   if (!isEmpty) showToast(t('contentCleared'));
 }
 
@@ -2631,7 +3063,11 @@ function getHljsCSS() {
 // 导出前确保代码已语法高亮：未加载则等待加载（加载完成会自动重渲染预览）
 async function ensureHighlightForExport() {
   if (!_hljsLoaded) {
-    await new Promise(function(res) { loadHighlightJS(res); });
+    // 加载超时兜底：CDN 无响应时导出不再永久挂起
+    await Promise.race([
+      new Promise(function(res) { loadHighlightJS(res); }),
+      new Promise(function(res) { setTimeout(res, 12000); })
+    ]);
   }
   await new Promise(function(res) { setTimeout(res, 50); });
 }
@@ -3116,6 +3552,7 @@ async function printPreview() {
   htmlContent = convertFootnotesForPrint(htmlContent);
 
   var printWin = window.open('', '_blank');
+  if (!printWin) { showToast(t('printPopupBlocked')); return; }
   var printTitle = getExportBaseName();
   var _ptheme = themeList[_currentThemeName] || themeList['bloom-petal'];
   var _pthemeCssRel = getThemeCssFile(_ptheme, _currentThemeMode === 'dark');
@@ -3176,8 +3613,16 @@ async function exportWord() {
   var content = editor.value.trim();
   if (!content) { showToast(t('noContent')); return; }
 
-  // 使用预览区已渲染的 HTML，并将 mermaid SVG 转为 PNG 图片（Word 不支持 SVG）
-  var htmlContent = await convertMermaidToPng(preview);
+  // 使用预览区已渲染的 HTML，并将 mermaid SVG 转为 PNG 图片（Word 不支持 SVG）。
+  // 在离屏克隆上转换，避免「替换→取HTML→恢复」期间与并发编辑/重渲染竞态。
+  var wordClone = preview.cloneNode(true);
+  wordClone.style.position = 'fixed';
+  wordClone.style.left = '-99999px';
+  wordClone.style.top = '0';
+  wordClone.style.width = preview.clientWidth + 'px';
+  document.body.appendChild(wordClone);
+  var htmlContent = await convertMermaidToPng(wordClone);
+  wordClone.remove();
   // 移除 TOC（Word 中无法正确跳转）
   htmlContent = htmlContent.replace(/<div class="toc"[^>]*>[\s\S]*?<\/div>/gi, '');
 
@@ -3237,6 +3682,7 @@ async function waitForMermaidRender(container, timeout) {
  * 直接在真实DOM上操作（保存→替换→取HTML→恢复），确保100%可靠
  */
 async function convertMermaidToPng(container) {
+  await ensureMermaidForExport();
   if (window.mermaid) {
     try {
       var allMermaidDivs = container.querySelectorAll('.mermaid');
@@ -3415,41 +3861,6 @@ function svgToPng(svgDataUrl, width, height, scale) {
 
     tryNext();
   });
-}
-
-/**
- * 将Mermaid相关的CSS规则嵌入到SVG中
- * Mermaid生成的SVG使用外部CSS类（如.node、.edge、.label等），
- * 序列化后脱离了原文档环境，需要把相关CSS规则作为<style>标签嵌入SVG
- * 比逐元素内联更可靠，能保留CSS的完整功能
- */
-function embedMermaidStyles(svgClone) {
-  try {
-    var cssText = '';
-    var sheets = document.styleSheets;
-    for (var i = 0; i < sheets.length; i++) {
-      try {
-        var rules = sheets[i].cssRules || sheets[i].rules;
-        if (!rules) continue;
-        for (var j = 0; j < rules.length; j++) {
-          var rule = rules[j];
-          var text = rule.cssText;
-          // 收集mermaid相关的CSS规则（包括mermaid id选择器、各类图表样式）
-          if (/mermaid|\.label|\.node|\.edge|\.cluster|\.arrowhead|\.flowchart|\.sequence|#mermaid-\d+/i.test(text)) {
-            cssText += text + '\n';
-          }
-        }
-      } catch (e) {}
-    }
-    
-    if (cssText) {
-      var styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-      styleEl.textContent = cssText;
-      svgClone.insertBefore(styleEl, svgClone.firstChild);
-    }
-  } catch (e) {
-    console.warn('嵌入Mermaid CSS失败:', e);
-  }
 }
 
 /**
@@ -3737,72 +4148,6 @@ function downloadBlob(content, filename, mimeType) {
  * （已移除早期 getInlineCSS() / fetchThemeCSS()：二者逻辑已被 collectAllStyles()
  *  完全取代，属冗余死代码。保留 getSafeCSS / getDarkSafeCSS 作为 fetch 失败时的回退。）
  */
-
-/**
- * Word 导出专用 CSS —— 所有 oklch 替换为 hex，去除不支持的属性
- */
-function getWordCSS() {
-  return [
-    '@charset "UTF-8";',
-    'body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #faf8f7; color: #443a3e; font-size: 16px; line-height: 1.8; }',
-    '#write { max-width: 100%; padding: 20px; }',
-    '#write p { margin: 1.1em 0; }',
-    '#write a { color: #e8859b; text-decoration: underline; }',
-    '#write h1, #write h2, #write h3, #write h4, #write h5, #write h6 { color: #443a3e; font-weight: bold; margin: 1.5em 0 0.5em; }',
-    '#write h1 { font-size: 2em; border-bottom: 1px solid #f0d0d8; padding-bottom: 0.3em; }',
-    '#write h2 { font-size: 1.5em; border-bottom: 1px solid #f0d8e0; padding-bottom: 0.2em; }',
-    '#write h3 { font-size: 1.25em; }',
-    '#write h4 { font-size: 1.1em; }',
-    '#write hr { border: none; border-top: 1px solid #ddd; margin: 2em 0; }',
-    '#write blockquote { margin: 1em 0; padding: 1em 1.5em; border-left: 4px solid #e8859b; background: #fdf2f5; color: #443a3e; }',
-    '#write ul, #write ol { padding-left: 2em; margin: 1em 0; }',
-    '#write li { margin: 0.4em 0; }',
-    '#write table { border-collapse: collapse; width: 100%; margin: 1.5em 0; }',
-    '#write th, #write td { padding: 8px 12px; border: 1px solid #ddd; }',
-    '#write th { background: #f5f2f1; font-weight: bold; }',
-    '#write code { font-family: Consolas, monospace; font-size: 0.9em; padding: 2px 6px; background: #fdf2f5; color: #e8859b; border: 1px solid #f0d0d8; }',
-    '#write pre { background: #f5f2f1; padding: 16px; margin: 1.5em 0; overflow: auto; border: 1px solid #e8d0d8; }',
-    '#write pre code { background: transparent; padding: 0; color: #443a3e; border: none; }',
-    '#write img { max-width: 100%; }',
-    '#write mark { background: #fdf2f5; color: inherit; padding: 2px 4px; }',
-    '#write kbd { font-family: Consolas, monospace; padding: 2px 6px; border: 1px solid #ccc; border-bottom-width: 2px; background: #faf8f7; }',
-    '#write strong { font-weight: bold; }',
-    '#write em { font-style: italic; }',
-  ].join('\n');
-}
-
-/**
- * Word 导出暗色 CSS
- */
-function getDarkWordCSS() {
-  return [
-    '@charset "UTF-8";',
-    'body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; background: #484347; color: #fff5f8; font-size: 16px; line-height: 1.8; }',
-    '#write { max-width: 100%; padding: 20px; }',
-    '#write p { margin: 1.1em 0; color: #fff5f8; }',
-    '#write a { color: #f0adc8; text-decoration: underline; }',
-    '#write h1, #write h2, #write h3, #write h4, #write h5, #write h6 { color: #fff5f8; font-weight: bold; margin: 1.5em 0 0.5em; }',
-    '#write h1 { font-size: 2em; border-bottom: 1px solid rgba(255, 170, 200, 0.32); padding-bottom: 0.3em; }',
-    '#write h2 { font-size: 1.5em; border-bottom: 1px solid rgba(255, 170, 200, 0.24); padding-bottom: 0.2em; }',
-    '#write h3 { font-size: 1.25em; }',
-    '#write h4 { font-size: 1.1em; }',
-    '#write hr { border: none; border-top: 1px solid rgba(255, 245, 248, 0.22); margin: 2em 0; }',
-    '#write blockquote { margin: 1em 0; padding: 1em 1.5em; border-left: 4px solid #f0adc8; background: rgba(255, 170, 200, 0.12); color: #fff5f8; }',
-    '#write ul, #write ol { padding-left: 2em; margin: 1em 0; }',
-    '#write li { margin: 0.4em 0; }',
-    '#write table { border-collapse: collapse; width: 100%; margin: 1.5em 0; }',
-    '#write th, #write td { padding: 8px 12px; border: 1px solid rgba(255, 245, 248, 0.12); }',
-    '#write th { background: #565152; font-weight: bold; }',
-    '#write code { font-family: Consolas, monospace; font-size: 0.9em; padding: 2px 6px; background: rgba(255, 170, 200, 0.18); color: #f0adc8; border: 1px solid rgba(255, 170, 200, 0.30); }',
-    '#write pre { background: #3c383a; padding: 16px; margin: 1.5em 0; overflow: auto; border: 1px solid rgba(255, 170, 200, 0.15); }',
-    '#write pre code { background: transparent; padding: 0; color: #fff5f8; border: none; }',
-    '#write img { max-width: 100%; }',
-    '#write mark { background: rgba(255, 170, 200, 0.25); color: inherit; padding: 2px 4px; }',
-    '#write kbd { font-family: Consolas, monospace; padding: 2px 6px; border: 1px solid rgba(255, 245, 248, 0.22); border-bottom-width: 2px; background: #484347; }',
-    '#write strong { font-weight: bold; }',
-    '#write em { font-style: italic; }',
-  ].join('\n');
-}
 
 /**
  * 安全 CSS —— 完整 bloom-petal 风格，不含 oklch / color-mix 替换为 hex / rgba
@@ -4211,8 +4556,10 @@ var IMG_LIGHTBOX_SCRIPT = `
             c.width = tmp.naturalWidth || 800; c.height = tmp.naturalHeight || 600;
             c.getContext('2d').drawImage(tmp, 0, 0);
             var v = document.createElement('video');
-            v.muted = true; v.srcObject = c.captureStream();
-            v.play().then(function(){ return v.requestPictureInPicture(); }).catch(function(){ fallbackMini(url); });
+            var stream = c.captureStream();
+            v.muted = true; v.srcObject = stream;
+            v.addEventListener('leavepictureinpicture', function(){ stream.getTracks().forEach(function(t){ t.stop(); }); });
+            v.play().then(function(){ return v.requestPictureInPicture(); }).catch(function(){ stream.getTracks().forEach(function(t){ t.stop(); }); fallbackMini(url); });
           } catch (err){ fallbackMini(url); }
         };
         tmp.onerror = function(){ fallbackMini(url); };
@@ -4230,14 +4577,21 @@ var IMG_LIGHTBOX_SCRIPT = `
         if (e.target.closest('.img-lb-mini-close')) return;
         mDrag = true; mx = e.clientX; my = e.clientY; mtx = mini.offsetLeft; mty = mini.offsetTop;
       });
-      window.addEventListener('mousemove', function(e){
+      function onMiniMove(e){
         if (!mDrag) return;
         mini.style.left = (mtx + e.clientX - mx) + 'px';
         mini.style.top = (mty + e.clientY - my) + 'px';
         mini.style.right = 'auto'; mini.style.bottom = 'auto';
+      }
+      function onMiniUp(){ mDrag = false; }
+      window.addEventListener('mousemove', onMiniMove);
+      window.addEventListener('mouseup', onMiniUp);
+      mini.querySelector('.img-lb-mini-close').addEventListener('click', function(e){
+        e.stopPropagation();
+        window.removeEventListener('mousemove', onMiniMove);
+        window.removeEventListener('mouseup', onMiniUp);
+        mini.remove();
       });
-      window.addEventListener('mouseup', function(){ mDrag = false; });
-      mini.querySelector('.img-lb-mini-close').addEventListener('click', function(e){ e.stopPropagation(); mini.remove(); });
     }
   }
   init(document.getElementById('preview'));
@@ -4289,7 +4643,7 @@ document.addEventListener('mouseup', function() {
 
 // ===== 同步滚动（任务5）— 基于标题对齐 =====
 /** 用户的同步滚动偏好，只有 toggleSyncScroll() 会改它 */
-var _syncScroll = localStorage.getItem('kattybb-sync-scroll') !== 'false';
+var _syncScroll = storeGet('kattybb-sync-scroll') !== 'false';
 
 /**
  * 程序化跳转期间的临时暂停标记。
@@ -4348,7 +4702,7 @@ function resumeSyncWhenSettled(onSettled) {
 
 function toggleSyncScroll() {
   _syncScroll = !_syncScroll;
-  localStorage.setItem('kattybb-sync-scroll', _syncScroll);
+  storeSet('kattybb-sync-scroll', _syncScroll);
   var btn = document.getElementById('syncScrollBtn');
   if (_syncScroll) {
     btn.classList.add('active');
@@ -4363,30 +4717,24 @@ function toggleSyncScroll() {
  * 获取编辑器中所有标题的行号和层级
  * 返回 [{line: 行号(0-based), level: 标题层级, text: 标题文本}, ...]
  */
+// 编辑区标题缓存：滚动同步每帧都要读标题，避免每次 scroll 重新 split 全文
+var _eHeadCache = { text: null, result: null };
 function getEditorHeadings() {
+  if (_eHeadCache.text === editor.value && _eHeadCache.result) return _eHeadCache.result;
   var lines = editor.value.split('\n');
   var headings = [];
-  var inFencedBlock = false;
-  var fenceChar = '';
+  var st = { inFenced: false, fenceChar: '' };
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i];
-    var fenceMatch = line.match(/^(```+|~~~+)/);
-    if (fenceMatch) {
-      if (!inFencedBlock) {
-        inFencedBlock = true;
-        fenceChar = fenceMatch[1];
-      } else if (line.trim() === fenceChar) {
-        inFencedBlock = false;
-        fenceChar = '';
-      }
-      continue;
-    }
-    if (inFencedBlock || line.match(/^( {4}|\t)/)) continue;
+    if (fenceDelimiter(line, st)) continue;
+    if (st.inFenced || line.match(/^( {4}|\t)/)) continue;
     var m = line.match(/^(#{1,6})\s+(.+)$/);
     if (m) {
       headings.push({ line: i, level: m[1].length, text: m[2].replace(/[#]+$/, '').trim() });
     }
   }
+  _eHeadCache.text = editor.value;
+  _eHeadCache.result = headings;
   return headings;
 }
 
@@ -4534,25 +4882,43 @@ function _syncScrollTo(el, top) {
   else _syncLockEditorUntil = until;
 }
 
+var _syncEditorRaf = 0;
+var _syncPreviewRaf = 0;
 editor.addEventListener('scroll', function() {
   if (!_syncScroll || _syncPaused || _isSyncing || _isPreviewUpdating()) return;
   if (Date.now() < _syncLockEditorUntil) return;   // 这次滚动是我们自己写的，别再同步回去
-  _isSyncing = true;
-  syncEditorToPreview();
-  requestAnimationFrame(function() { _isSyncing = false; });
+  if (_syncEditorRaf) return;                      // rAF 节流：一帧最多同步一次
+  _syncEditorRaf = requestAnimationFrame(function() {
+    _syncEditorRaf = 0;
+    if (!_syncScroll || _syncPaused || _isSyncing || _isPreviewUpdating()) return;
+    if (Date.now() < _syncLockEditorUntil) return;
+    _isSyncing = true;
+    syncEditorToPreview();
+    requestAnimationFrame(function() { _isSyncing = false; });
+  });
 });
 
 previewPanel.addEventListener('scroll', function() {
   if (!_syncScroll || _syncPaused || _isSyncing || _isPreviewUpdating()) return;
   if (Date.now() < _syncLockPreviewUntil) return;
-  _isSyncing = true;
-  syncPreviewToEditor();
-  requestAnimationFrame(function() { _isSyncing = false; });
+  if (_syncPreviewRaf) return;
+  _syncPreviewRaf = requestAnimationFrame(function() {
+    _syncPreviewRaf = 0;
+    if (!_syncScroll || _syncPaused || _isSyncing || _isPreviewUpdating()) return;
+    if (Date.now() < _syncLockPreviewUntil) return;
+    _isSyncing = true;
+    syncPreviewToEditor();
+    requestAnimationFrame(function() { _isSyncing = false; });
+  });
 });
 
 // ===== 视图模式（任务8）=====
 // 远程文档（?file=）本次会话强制「仅预览」；否则沿用用户保存的偏好
-var _viewMode = _remoteForcePreview ? 'preview' : (localStorage.getItem('kattybb-view-mode') || 'split');
+var _viewMode = _remoteForcePreview ? 'preview' : (storeGet('kattybb-view-mode') || 'split');
+// 多标签：活动标签为只读远程文档时强制仅预览（不写用户偏好）。
+// 必须放在 _viewMode 声明之后，启动期 _restoreTab 不改视图，由此处统一接管。
+if (_activeTab() && _activeTab().ro) _viewMode = 'preview';
+_tabsBootDone = true;
 
 // ===== 工具栏收起 / 展开 =====
 // 默认：窄屏（≤760px）或仅预览模式都收起——阅读场景下工具栏里大部分按钮
@@ -4560,9 +4926,9 @@ var _viewMode = _remoteForcePreview ? 'preview' : (localStorage.getItem('kattybb
 // ⚠ 必须放在 var _viewMode 之后：默认条件依赖 _viewMode，写在其之前会因
 //   变量提升拿到 undefined（与 _remoteForcePreview 是同一类坑）。
 var _toolbarCollapsed
-var _toolbarUserToggled = localStorage.getItem('kattybb-toolbar-collapsed') !== null
+var _toolbarUserToggled = storeGet('kattybb-toolbar-collapsed') !== null
 if (_toolbarUserToggled) {
-  _toolbarCollapsed = localStorage.getItem('kattybb-toolbar-collapsed') === 'true'
+  _toolbarCollapsed = storeGet('kattybb-toolbar-collapsed') === 'true'
 } else {
   _toolbarCollapsed = window.innerWidth <= 760 || _viewMode === 'preview'
 }
@@ -4582,7 +4948,7 @@ function applyToolbarCollapsed() {
 function toggleToolbarCollapsed() {
   _toolbarUserToggled = true   // 手动切换过，之后不再自动判定
   _toolbarCollapsed = !_toolbarCollapsed
-  localStorage.setItem('kattybb-toolbar-collapsed', _toolbarCollapsed ? 'true' : 'false')
+  storeSet('kattybb-toolbar-collapsed', _toolbarCollapsed ? 'true' : 'false')
   applyToolbarCollapsed()
   // 必须重跑 applyViewMode：fmt-toolbar 的显示由它按视图模式决定，
   // 展开时需要靠它恢复，不能只改 body 类
@@ -4604,7 +4970,7 @@ window.addEventListener('resize', function () {
 
 function setViewMode(mode) {
   _viewMode = mode;
-  localStorage.setItem('kattybb-view-mode', mode);
+  storeSet('kattybb-view-mode', mode);
   applyViewMode();
 }
 
@@ -4699,7 +5065,7 @@ function applyViewMode() {
 
 function toggleWideScreen() {
   _isWideScreen = !_isWideScreen;
-  localStorage.setItem('kattybb-wide-screen', _isWideScreen);
+  storeSet('kattybb-wide-screen', _isWideScreen);
   
   var previewPanel = document.getElementById('previewPanel');
   var notePanel = document.getElementById('notePanel');
@@ -4755,8 +5121,11 @@ editor.addEventListener('keydown', function(e) {
     var end = editor.selectionEnd;
     editor.value = editor.value.substring(0, start) + '    ' + editor.value.substring(end);
     editor.selectionStart = editor.selectionEnd = start + 4;
+    saveUndoPoint();
+    flushUndoPoint();
     updatePreviewNow();
     saveToStorage();
+    updateStatus();
   }
 });
 
@@ -4764,14 +5133,8 @@ editor.addEventListener('keydown', function(e) {
 function loadDroppedFile(file) {
   var reader = new FileReader();
   reader.onload = function(event) {
-    resetRemoteState(); // 拖放本地文件，清掉上一个远程文档的基准
-    editor.value = event.target.result;
-    resetUndo(); // 拖放文件为外部替换，重置撤销基准
-    fileNameEl.textContent = file.name;
-    window._openedFileName = file.name.replace(/\.(md|markdown|txt|text)$/i, '');
-    saveToStorage();
-    updatePreviewNow();
-    updateStatus();
+    // 多标签：打开为新标签而非覆盖当前文档
+    openFileAsTab(event.target.result, file.name);
     showToast(t('fileOpened') + ': ' + file.name);
   };
   reader.onerror = function() {
@@ -4845,9 +5208,12 @@ function remoteFileNameOf(u) {
 function remoteBaseOf(u) {
   var seg = String(u.pathname || '').split('/').filter(Boolean)
   seg.pop()
+  var dir = seg.join('/')
+  var rootSeg = seg.slice(0, 3).join('/')
+  // 根级文件（seg 为空）不再拼出双斜杠 base
   return {
-    base: u.origin + '/' + seg.join('/') + '/',
-    root: u.origin + '/' + seg.slice(0, 3).join('/') + '/'
+    base: u.origin + '/' + (dir ? dir + '/' : ''),
+    root: u.origin + '/' + (rootSeg ? rootSeg + '/' : '')
   }
 }
 
@@ -4912,6 +5278,31 @@ function sanitizeIframeTag(tag) {
  * 只扫描真正的标签（以 <字母 开头），因此代码块里被转义成 &lt;div onclick="x"&gt;
  * 的示例文本不会被误伤。
  */
+// DOMPurify 配置：在默认白名单上补充编辑器/嵌入所需标签与属性。
+// iframe 的来源白名单仍由 sanitizeIframeTag 前置把关，这里只负责放行标签本身。
+var PURIFY_CONFIG = {
+  ADD_TAGS: ['iframe', 'mark', 'kbd', 'details', 'summary', 'input', 'figure', 'figcaption', 'abbr', 'sub', 'sup'],
+  ADD_ATTR: ['allow', 'allowfullscreen', 'frameborder', 'loading', 'referrerpolicy', 'sandbox', 'scrolling',
+    'mozallowfullscreen', 'webkitallowfullscreen', 'xr-spatial-tracking', 'execution-while-out-of-viewport',
+    'execution-while-not-rendered', 'web-share', 'target', 'rel', 'checked', 'disabled', 'type', 'open', 'align'],
+  ALLOW_DATA_ATTR: true
+};
+
+// 笔记（contenteditable）清洗：保留富文本格式与任务勾选，剥离脚本/嵌入/事件属性。
+var NOTE_PURIFY_CONFIG = {
+  ADD_TAGS: ['input', 'mark', 'font'],
+  ADD_ATTR: ['style', 'checked', 'disabled', 'type', 'color', 'face', 'size', 'href', 'target', 'rel', 'open', 'align'],
+  ALLOW_DATA_ATTR: true,
+  FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'link', 'meta']
+};
+function sanitizeNoteHtml(html) {
+  if (!html) return html;
+  if (window.DOMPurify) return window.DOMPurify.sanitize(html, NOTE_PURIFY_CONFIG);
+  return String(html)
+    .replace(/<\s*(script|iframe|object|embed)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/\son[a-z][a-z0-9_-]*\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+}
+
 function sanitizeMdHtml(html) {
   if (!html) return html
   var out = html
@@ -4924,7 +5315,7 @@ function sanitizeMdHtml(html) {
     .replace(/<\s*iframe\b[^>]*>(?!\s*<\s*\/\s*iframe\s*>)/gi, function (tag) {
       return sanitizeIframeTag(tag)
     })
-  return out
+  out = out
     // 成对出现的危险元素连同内容一起移除（只删标签会把脚本内容留成可见文本）
     .replace(/<\s*(script|object|embed)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
     // 未闭合的标签兜底移除
@@ -4935,6 +5326,12 @@ function sanitizeMdHtml(html) {
         .replace(/\son[a-z][a-z0-9_-]*\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
         .replace(/\s(href|src)\s*=\s*(["'])\s*(javascript|data):[^"']*\2/gi, ' $1=""')
     })
+  // DOMPurify 兜底：真实 DOM 解析，阻断正则漏掉的 <svg/onload=…>、无引号 href、
+  // 实体编码协议（javascript&#58;）与 svg/math 命名空间 mXSS。缺库时回退正则结果。
+  if (window.DOMPurify) {
+    out = window.DOMPurify.sanitize(out, PURIFY_CONFIG)
+  }
+  return out
 }
 
 /**
@@ -4942,33 +5339,24 @@ function sanitizeMdHtml(html) {
  * 差异只在内容来源、落盘策略与设置 _remoteBase。
  */
 function loadRemoteMarkdown(url, name, readOnly) {
-  fetch(url, { credentials: 'omit' })
+  // 超时 + 体积上限：避免无响应挂起与超大文档撑爆 localStorage
+  var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = controller ? setTimeout(function() { controller.abort(); }, 15000) : null;
+  fetch(url, { credentials: 'omit', signal: controller ? controller.signal : undefined })
     .then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status)
       return res.text()
     })
     .then(function (text) {
-      editor.value = text
-      resetUndo()   // 外部替换，必须重置撤销基准，否则一次撤销会清空整篇
-      fileNameEl.textContent = readOnly ? name + ' · ' + t('readOnly') : name
-      window._openedFileName = name.replace(/\.(md|markdown|txt|text)$/i, '')
-      var b = remoteBaseOf(new URL(url, location.href))
-      _remoteBase = b.base
-      _remoteRoot = b.root
-      _remoteReadOnly = !!readOnly
-      // readOnly 必须早于任何可能触发 input 的操作：
-      // input 监听会立刻 saveToStorage()，那样本地草稿就被冲掉了
-      if (readOnly) {
-        editor.readOnly = true
-      } else {
-        saveToStorage()
-      }
-      updatePreviewNow()
-      updateStatus()
+      if (timer) clearTimeout(timer);
+      if (text.length > 5 * 1024 * 1024) { showToast(t('remoteTooLarge')); return; }
+      // 多标签：远程文档按 URL 复用/新开标签，不再覆盖本地草稿
+      openFileAsTab(text, name, url, readOnly)
       showToast(t('remoteLoaded') + ': ' + name)
     })
-    .catch(function () {
-      showToast(t('remoteFailed'))
+    .catch(function (err) {
+      if (timer) clearTimeout(timer);
+      showToast(err && err.name === 'AbortError' ? t('remoteTimeout') : t('remoteFailed'))
     })
 }
 
@@ -5026,7 +5414,7 @@ function isRemoteMdUrl(absUrl) {
       } catch (e) { /* 解析失败则沿用原 text */ }
     }
     var src = _remoteBase ? resolveRemoteRef(href) : href
-    var out = '<img src="' + src + '" alt="' + text + '"'
+    var out = '<img src="' + escapeAttr(src) + '" alt="' + escapeAttr(text) + '"'
     if (title) out += ' title="' + title.replace(/"/g, '&quot;') + '"'
     return out + '>'
   }
@@ -5061,9 +5449,11 @@ editor.addEventListener('drop', function(e) {
   e.preventDefault();
   e.stopPropagation();
 
-  var file = e.dataTransfer.files[0];
-  if (file && (file.name.endsWith('.md') || file.name.endsWith('.markdown') || file.name.endsWith('.txt'))) {
-    loadDroppedFile(file);
+  var files = Array.from(e.dataTransfer.files || []).filter(function(f) {
+    return /\.(md|markdown|txt)$/i.test(f.name);
+  });
+  if (files.length) {
+    files.forEach(loadDroppedFile);
   } else {
     showToast(t('dropFileHint'));
   }
@@ -5100,9 +5490,11 @@ previewPanel.addEventListener('drop', function(e) {
   _previewDragCounter = 0;
   previewPanel.classList.remove('drag-over');
 
-  var file = e.dataTransfer.files[0];
-  if (file && (file.name.endsWith('.md') || file.name.endsWith('.markdown') || file.name.endsWith('.txt'))) {
-    loadDroppedFile(file);
+  var files = Array.from(e.dataTransfer.files || []).filter(function(f) {
+    return /\.(md|markdown|txt)$/i.test(f.name);
+  });
+  if (files.length) {
+    files.forEach(loadDroppedFile);
   } else {
     showToast(t('dropFileHint'));
   }
@@ -5113,7 +5505,7 @@ var _noteVisible = true;
 // 用户是否手动切换过笔记面板。仅预览模式默认收起笔记（阅读场景下它占右侧空间），
 // 但用户一旦手动开过，之后的视图切换就尊重他的选择，不再强制收起。
 var _noteToggledByUser = false;
-var _noteMode = localStorage.getItem('kattybb-note-mode') || 'rich';
+var _noteMode = storeGet('kattybb-note-mode') || 'rich';
 var _noteEditor = null;
 var _noteTextarea = null;
 var _notePanel = null;
@@ -5131,16 +5523,25 @@ function initNotePanel() {
   _noteTextarea = document.getElementById('noteTextarea');
   _noteToolbar = document.getElementById('noteToolbar');
 
-  var savedContent = localStorage.getItem('kattybb-note-content') || '';
-  var savedMode = localStorage.getItem('kattybb-note-mode') || 'rich';
+  var savedContent = storeGet('kattybb-note-content') || '';
+  var savedMode = storeGet('kattybb-note-mode') || 'rich';
 
   if (savedMode === 'text') {
     _noteTextarea.value = savedContent;
   } else {
-    _noteEditor.innerHTML = savedContent;
+    _noteEditor.innerHTML = sanitizeNoteHtml(savedContent);
   }
   _noteMode = savedMode;
   updateNoteModeUI();
+
+  // 富文本粘贴先清洗再插入，阻断 <img onerror> 等在 contenteditable 内即时执行
+  _noteEditor.addEventListener('paste', function(e) {
+    var html = e.clipboardData && e.clipboardData.getData('text/html');
+    if (!html) return; // 纯文本走默认粘贴
+    e.preventDefault();
+    var clean = sanitizeNoteHtml(html);
+    document.execCommand('insertHTML', false, clean);
+  });
 
   _noteEditor.addEventListener('input', function() {
     noteAutoSave();
@@ -5297,10 +5698,10 @@ function initNotePanel() {
   makeNoteDraggable();
   makeNoteResizable();
   
-  var savedWidth = localStorage.getItem('kattybb-note-width');
-  var savedHeight = localStorage.getItem('kattybb-note-height');
-  var savedLeft = localStorage.getItem('kattybb-note-left');
-  var savedTop = localStorage.getItem('kattybb-note-top');
+  var savedWidth = storeGet('kattybb-note-width');
+  var savedHeight = storeGet('kattybb-note-height');
+  var savedLeft = storeGet('kattybb-note-left');
+  var savedTop = storeGet('kattybb-note-top');
   if (savedWidth) _notePanel.style.width = savedWidth + 'px';
   if (savedHeight) _notePanel.style.height = savedHeight + 'px';
   if (savedLeft) {
@@ -5540,17 +5941,6 @@ function noteRemoveFormat() {
   noteAutoSave();
 }
 
-function unwrapNode(node) {
-  var parent = node.parentNode;
-  if (!parent) return;
-  
-  while (node.firstChild) {
-    parent.insertBefore(node.firstChild, node);
-  }
-  
-  parent.removeChild(node);
-}
-
 function makeNoteDraggable() {
   var header = document.getElementById('noteHeader');
   var panel = _notePanel;
@@ -5589,8 +5979,8 @@ function makeNoteDraggable() {
       isDragging = false;
       panel.style.pointerEvents = '';
       document.body.style.cursor = '';
-      localStorage.setItem('kattybb-note-left', panel.offsetLeft);
-      localStorage.setItem('kattybb-note-top', panel.offsetTop);
+      storeSet('kattybb-note-left', panel.offsetLeft);
+      storeSet('kattybb-note-top', panel.offsetTop);
     }
   });
 }
@@ -5646,9 +6036,9 @@ function makeNoteResizable() {
     if (isResizing) {
       isResizing = false;
       panel.style.pointerEvents = '';
-      localStorage.setItem('kattybb-note-width', panel.offsetWidth);
-      localStorage.setItem('kattybb-note-height', panel.offsetHeight);
-      localStorage.setItem('kattybb-note-left', panel.offsetLeft);
+      storeSet('kattybb-note-width', panel.offsetWidth);
+      storeSet('kattybb-note-height', panel.offsetHeight);
+      storeSet('kattybb-note-left', panel.offsetLeft);
     }
   });
 }
@@ -5687,7 +6077,7 @@ function switchNoteMode(mode) {
     _noteToolbar.style.display = 'flex';
   }
   _noteMode = mode;
-  localStorage.setItem('kattybb-note-mode', _noteMode);
+  storeSet('kattybb-note-mode', _noteMode);
   updateNoteModeUI();
   noteAutoSave();
 }
@@ -6015,11 +6405,11 @@ function noteAutoSave() {
   _noteSaveTimer = setTimeout(function() {
     var content;
     if (_noteMode === 'rich') {
-      content = _noteEditor.innerHTML;
+      content = sanitizeNoteHtml(_noteEditor.innerHTML);
     } else {
       content = _noteTextarea.value;
     }
-    localStorage.setItem('kattybb-note-content', content);
+    storeSet('kattybb-note-content', content);
   }, 300);
 }
 
@@ -6038,7 +6428,7 @@ function confirmNoteClear() {
   } else {
     _noteTextarea.value = '';
   }
-  localStorage.removeItem('kattybb-note-content');
+  storeRemove('kattybb-note-content');
   showToast(t('noteCleared'));
 }
 
@@ -6145,6 +6535,10 @@ function fmtGetSelectionLineBounds() {
   return { start: lineStart, end: lineEnd };
 }
 function fmtAfterEdit() {
+  // 程序化改写不触发 input，必须显式登记撤销点，维持「栈顶=当前内容」不变式。
+  // 内容未变时（如 fmtUndo/fmtRedo 回调）saveUndoPoint+flush 为 no-op，不会重复入栈。
+  saveUndoPoint();
+  flushUndoPoint();
   editor.focus();
   updatePreviewNow();
   saveToStorage();
@@ -6340,9 +6734,10 @@ function fmtCopyPlainText() {
   var sel = fmtGetSelection();
   var md = sel.text || editor.value;
   var html = marked.parse(preprocessMarkdown(md), { renderer: renderer });
-  var div = document.createElement('div');
-  div.innerHTML = html;
-  fmtCopyText((div.textContent || div.innerText || '').replace(/\n{3,}/g, '\n\n'));
+  // 用 DOMParser 的 inert 文档提取纯文本：不加载图片等资源、不执行脚本，
+  // 避免未清洗的 marked 输出直接 innerHTML 形成旁路注入点
+  var doc = new DOMParser().parseFromString(html, 'text/html');
+  fmtCopyText((doc.body.textContent || '').replace(/\n{3,}/g, '\n\n'));
   document.getElementById('fmtContextMenu').classList.remove('show');
 }
 function fmtPastePlainText() {
@@ -6417,16 +6812,6 @@ function updateParagraphCheckmarks() {
 }
 
 // ===== 分组4：插入元素组 =====
-function fmtInsertImage() {
-  var url = window.prompt(t('fmtImgInputUrl'), 'https://');
-  if (url === null) { closeAllFmtMenus(); return; }
-  var title = window.prompt(t('fmtImgInputTitle'), '') || '';
-  var sel = fmtGetSelection();
-  var alt = sel.text || title || 'image';
-  var insertion = '![' + alt + '](' + url + (title ? ' "' + title + '"' : '') + ')';
-  fmtInsertAtCursor(insertion);
-  closeAllFmtMenus();
-}
 function fmtInsertFootnote() {
   closeAllFmtMenus();
   openFmtModal('插入脚注', [
@@ -6498,7 +6883,6 @@ function fmtInsertCodeBlock() {
   fmtAfterEdit();
   closeAllFmtMenus();
 }
-function fmtInsertFormula() { fmtInsertAtCursor('\n$$\n\n$$\n', 4, 4); closeAllFmtMenus(); }
 function fmtInsertToc() { fmtInsertAtCursor('\n[TOC]\n\n'); closeAllFmtMenus(); }
 function fmtInsertGithubAlert() {
   fmtInsertAtCursor('\n> [!NOTE]\n> \n', 11, 11);
@@ -6692,30 +7076,6 @@ document.addEventListener('contextmenu', function(e) {
 });
 editor.addEventListener('contextmenu', showContextMenu);
 
-// ===== 脚注渲染支持 =====
-renderer.footnote = function(token) {
-  var id = token.id;
-  var tokens = token.tokens || [];
-  var text = this.parser.parseInline(tokens);
-  return '<sup id="fnref-' + id + '"><a href="javascript:void(0)" class="footnote-ref" data-footnote-id="' + id + '">[' + id + ']</a></sup>';
-};
-
-renderer.footnoteref = function(token) {
-  var id = token.id;
-  return '<sup id="fnref-' + id + '"><a href="javascript:void(0)" class="footnote-ref" data-footnote-id="' + id + '">[' + id + ']</a></sup>';
-};
-
-renderer.footnotes = function(tokens) {
-  var out = '<div class="footnotes">\n<hr>\n<ol>\n';
-  tokens.forEach(function(token) {
-    var id = token.id;
-    var text = this.parser.parseInline(token.tokens);
-    out += '<li id="fn-' + id + '" class="footnote-item">' + text + ' <a href="javascript:void(0)" class="footnote-backref" data-footnote-ref="' + id + '">↩ 返回原文</a></li>\n';
-  }, this);
-  out += '</ol>\n</div>';
-  return out;
-};
-
 // ===== 脚注交互功能 =====
 var _footnoteTooltip = null;
 var _footnoteCurrentId = null;
@@ -6896,16 +7256,6 @@ renderer.codespan = function(token) {
   return '<code>' + escapeHtml(text) + '</code>';
 };
 
-renderer.fence = function(token) {
-  var text = token.text || '';
-  var lang = token.lang || '';
-  if (lang === 'math' || lang === 'katex') {
-    loadKaTeX();
-    return '<pre><code class="language-math">' + escapeHtml(text) + '</code></pre>';
-  }
-  return '<pre><code>' + escapeHtml(text) + '</code></pre>';
-};
-
 function fmtInsertFormula() {
   fmtInsertAtCursor('\n```math\n\n```\n', 9, 9);
   closeAllFmtMenus();
@@ -6943,6 +7293,15 @@ editor.addEventListener('select', updateFmtActiveStates);
 var _undoStack = [];
 var _redoStack = [];
 var _undoMaxSize = 100;
+// 撤销栈总字节上限：1MB 文档×100 快照≈100MB 常驻，按字节限额兜底
+var _undoMaxBytes = 20 * 1024 * 1024;
+function _trimUndoBytes() {
+  var total = 0;
+  for (var i = 0; i < _undoStack.length; i++) total += _undoStack[i].length;
+  while (_undoStack.length > 1 && total > _undoMaxBytes) {
+    total -= _undoStack.shift().length;
+  }
+}
 var _undoDebounce = null;
 var _lastContent = '';
 
@@ -6972,6 +7331,7 @@ function flushUndoPoint() {
     _undoStack.push(content);
     _lastContent = content;
     if (_undoStack.length > _undoMaxSize) _undoStack.shift();
+    _trimUndoBytes();
     _redoStack = [];
   }
 }
@@ -6985,6 +7345,7 @@ function saveUndoPoint() {
       _undoStack.push(content);
       _lastContent = content;
       if (_undoStack.length > _undoMaxSize) _undoStack.shift();
+    _trimUndoBytes();
       _redoStack = [];
     }
   }, 50);
@@ -7009,6 +7370,7 @@ function fmtRedo() {
   var next = _redoStack.pop();
   _undoStack.push(next);
   if (_undoStack.length > _undoMaxSize) _undoStack.shift();
+    _trimUndoBytes();
   _lastContent = next;
   editor.value = next;
   fmtAfterEdit();
@@ -7035,13 +7397,73 @@ editor.addEventListener('keydown', function(e) {
 resetUndo();
 
 
+// ===== 关于弹窗（v1.14.0）=====
+// 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
+var APP_VERSION = '1.15.4';
+var APP_RELEASE_DATE = '2026-11-30';
+
+function openAboutModal() {
+  var overlay = document.getElementById('aboutOverlay');
+  if (!overlay) return;
+  document.getElementById('aboutVersion').textContent = 'v' + APP_VERSION;
+  document.getElementById('aboutDate').textContent = APP_RELEASE_DATE;
+  document.getElementById('aboutTagline').textContent = t('aboutTagline');
+  document.getElementById('aboutVerLabel').textContent = t('aboutVerLabel');
+  document.getElementById('aboutNotesTitle').textContent = t('aboutNotesTitle');
+  document.getElementById('aboutChangelogBtn').textContent = t('aboutChangelog');
+  document.getElementById('aboutGotItBtn').textContent = t('aboutGotIt');
+  // 特性 chips：主题数按已注册主题表实时统计
+  var features = document.getElementById('aboutFeatures');
+  features.innerHTML = '';
+  var chips = [
+    t('aboutFeatureThemes').replace('{n}', Object.keys(themeList).length),
+    t('aboutFeatureAI'), t('aboutFeatureExport'), t('aboutFeatureRemote'), t('aboutFeatureEmbed')
+  ];
+  chips.forEach(function(text) {
+    var chip = document.createElement('span');
+    chip.className = 'about-chip';
+    chip.textContent = text;
+    features.appendChild(chip);
+  });
+  var list = document.getElementById('aboutNotesList');
+  list.innerHTML = '';
+  ['aboutNote1', 'aboutNote2', 'aboutNote3', 'aboutNote4'].forEach(function(key) {
+    var li = document.createElement('li');
+    li.textContent = t(key);
+    list.appendChild(li);
+  });
+  overlay.classList.add('show');
+  var closeBtn = overlay.querySelector('.about-close');
+  if (closeBtn) closeBtn.focus();
+}
+
+function closeAboutModal() {
+  var overlay = document.getElementById('aboutOverlay');
+  if (!overlay || !overlay.classList.contains('show')) return;
+  overlay.classList.remove('show');
+  var btn = document.getElementById('aboutBtn');
+  if (btn) btn.focus();
+}
+
+function openFullChangelog() {
+  // 新标签页只读打开随仓库分发的 Release_Note.md（同源来源，符合 ?file= 白名单）
+  window.open(location.pathname + '?file=' + encodeURIComponent('Release_Note.md') + '&ro=1', '_blank');
+}
+
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') closeAboutModal();
+});
+
+// 品牌区版本徽章（文案与提示由 applyLang 统一维护）
+(function initAboutBranding() {
+  var chip = document.getElementById('brandVerChip');
+  if (chip) chip.textContent = 'v' + APP_VERSION;
+})();
+
 // ===== Site Pet =====
 var _petEle = null;
-var _petVisible = localStorage.getItem('kattybb-pet-visible') !== 'false';
-var _petDraggable = null;
-
-function makePetDraggable(pet) {
-}
+// 默认关闭：仅当用户显式开启过（存储值为 'true'）才显示宠物
+var _petVisible = storeGet('kattybb-pet-visible') === 'true';
 
 function togglePet() {
   var btn = document.getElementById('petToggleBtn');
@@ -7054,8 +7476,14 @@ function togglePet() {
   } else {
     _petVisible = !_petVisible;
     _petEle.style.display = _petVisible ? 'block' : 'none';
+    // 隐藏时停掉动画循环（含气泡），显示时恢复，避免定时器常驻空转
+    if (_petVisible) {
+      if (_petEle.resumePet) _petEle.resumePet();
+    } else {
+      if (_petEle.pausePet) _petEle.pausePet();
+    }
   }
-  localStorage.setItem('kattybb-pet-visible', _petVisible);
+  storeSet('kattybb-pet-visible', _petVisible);
   if (btn) {
     btn.classList.toggle('active', _petVisible);
     btn.title = _petVisible ? t('petHide') : t('petShow');
@@ -7068,6 +7496,9 @@ if (typeof createSitePet === 'function') {
     _petEle.style.zIndex = '201';
   } else {
     var petBtn = document.getElementById('petToggleBtn');
-    if (petBtn) petBtn.classList.remove('active');
+    if (petBtn) {
+      petBtn.classList.remove('active');
+      petBtn.title = t('petShow');
+    }
   }
 }

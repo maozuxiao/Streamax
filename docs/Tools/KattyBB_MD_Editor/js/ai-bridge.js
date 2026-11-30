@@ -48,6 +48,16 @@
     return e
   }
 
+  /** postMessage 目标源：http(s) 用本页 origin，杜绝跨源广播；file:// 为 opaque origin 只能 '*' */
+  function targetOrigin() {
+    var o = global.location.origin
+    return (o && o !== 'null') ? o : '*'
+  }
+  /** 接收侧源校验：只接受与本窗口同源的消息（file:// 双方均为 'null'） */
+  function originOk(e) {
+    return e.origin === global.location.origin
+  }
+
   function readDirectConfig() {
     try {
       var raw = global.localStorage.getItem(DIRECT_STORAGE_KEY)
@@ -77,7 +87,7 @@
       } catch (e) {
         continue
       }
-      if (json.error) throw new Error(json.error.message || JSON.stringify(json.error))
+      if (json.error) throw makeError('API', json.error.message || JSON.stringify(json.error))
       var delta = (json.choices && json.choices[0] && json.choices[0].delta) || {}
       if (delta.content) {
         state.content += delta.content
@@ -116,6 +126,7 @@
 
       function onMessage(e) {
         if (e.source !== global) return
+        if (!originOk(e)) return
         var d = e.data
         if (!d || d.source !== MSG_FROM_EXT || d.id !== id || d.type !== 'pong') return
         var pl = d.payload || {}
@@ -138,7 +149,7 @@
       }, PING_TIMEOUT)
 
       global.addEventListener('message', onMessage)
-      global.postMessage({ source: MSG_FROM_PAGE, id: id, type: 'ping' }, '*')
+      global.postMessage({ source: MSG_FROM_PAGE, id: id, type: 'ping' }, targetOrigin())
     })
 
     return _probePromise
@@ -181,12 +192,13 @@
       }
 
       function onAbort() {
-        global.postMessage({ source: MSG_FROM_PAGE, id: id, type: 'cancel' }, '*')
+        global.postMessage({ source: MSG_FROM_PAGE, id: id, type: 'cancel' }, targetOrigin())
         finish(makeError('ABORTED', '已取消'), null)
       }
 
       function onMessage(e) {
         if (e.source !== global) return
+        if (!originOk(e)) return
         var d = e.data
         if (!d || d.source !== MSG_FROM_EXT || d.id !== id) return
         var pl = d.payload || {}
@@ -228,7 +240,7 @@
           model: opts.model,
           messages: opts.messages
         }
-      }, '*')
+      }, targetOrigin())
     })
   }
 
@@ -242,9 +254,10 @@
 
     var controller = new AbortController()
     var timer = setTimeout(function () { controller.abort() }, REQUEST_TIMEOUT)
+    var onAbort = function () { controller.abort() }
     if (opts.signal) {
       if (opts.signal.aborted) controller.abort()
-      else opts.signal.addEventListener('abort', function () { controller.abort() })
+      else opts.signal.addEventListener('abort', onAbort)
     }
 
     var headers = { 'Content-Type': 'application/json' }
@@ -298,6 +311,10 @@
           '）。该供应商多半未开放 CORS，请安装 Katty AI Bridge 扩展后重试。'
         )
       })
+      .finally(function () {
+        clearTimeout(timer)
+        if (opts.signal) opts.signal.removeEventListener('abort', onAbort)
+      })
   }
 
   // ------------------------------------------------------------ 对外 API
@@ -331,7 +348,7 @@
 
   /** 请求扩展打开它自己的选项页。网页无法直接打开扩展页面，必须借道 content script。 */
   function openOptions() {
-    global.postMessage({ source: MSG_FROM_PAGE, id: uuid(), type: 'openOptions' }, '*')
+    global.postMessage({ source: MSG_FROM_PAGE, id: uuid(), type: 'openOptions' }, targetOrigin())
   }
 
   /** 读取/写入直连参数（未装扩展时的降级方案）。存 localStorage，页面自行保管 Key。 */

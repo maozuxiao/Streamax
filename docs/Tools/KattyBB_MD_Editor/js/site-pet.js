@@ -1,7 +1,4 @@
 function createSitePet(gfx) {
-  if (!gfx) {
-    gfx = 'sprite';
-  }
   const ANI = {
     IDEL1: 0,
     IDEL2: 1,
@@ -167,12 +164,17 @@ function createSitePet(gfx) {
   // 内置文案至少展示这么久，避免被 API 结果过快覆盖导致用户还没看清就变了
   const MIN_BUILTIN_DISPLAY_MS = 1300;
 
+  // 外部「一言」API 默认关闭（隐私/内网可控）；如需开启置 localStorage kattybb-pet-hitokoto='true'
+  var HITOKOTO_ENABLED = (function() {
+    try { return localStorage.getItem('kattybb-pet-hitokoto') === 'true'; } catch (e) { return false; }
+  })();
+
   var triggerBubble = () => {
     // 先立即显示一句内置文案，保证点击有即时反馈
     showBubble(randomPhrase());
     var shownAt = Date.now();
-    // 30% 概率尝试用免费 API 换一句更新鲜的文案（网络不可用时会静默失败）
-    if (Math.random() < 0.3 && typeof fetch === 'function') {
+    // 开启时才以 30% 概率尝试用免费 API 换一句更新鲜的文案（网络不可用时会静默失败）
+    if (HITOKOTO_ENABLED && Math.random() < 0.3 && typeof fetch === 'function') {
       fetchExtraLine().then((line) => {
         if (!line) return;
         var elapsed = Date.now() - shownAt;
@@ -263,7 +265,7 @@ function createSitePet(gfx) {
       positionBubble();
     }
   };
-  setInterval(update, 150);
+  var timer = setInterval(update, 150);
   var click = () => {
     if (dragMoved) {
       // 这次是拖拽产生的点击，不触发摸摸反应
@@ -296,7 +298,9 @@ function createSitePet(gfx) {
     ele.style.transition = 'none';
     ele.style.left = `${x}px`;
     ele.style.top = `${y}px`;
-    if (e.cancelable) e.preventDefault();
+    // 触屏不在 touchstart 就 preventDefault（会抑制后续 click 导致无法摸摸）；
+    // 改为确认拖动后在 touchmove 里拦截滚动，tap 在 touchend 判定
+    if (e.type === 'mousedown' && e.cancelable) e.preventDefault();
   };
 
   var onDragMove = (e) => {
@@ -317,7 +321,7 @@ function createSitePet(gfx) {
     if (bubble.style.opacity === '1') {
       positionBubble();
     }
-    if (e.cancelable) e.preventDefault();
+    if (dragMoved && e.cancelable) e.preventDefault();
   };
 
   var onDragEnd = () => {
@@ -332,6 +336,35 @@ function createSitePet(gfx) {
   ele.addEventListener('touchstart', onDragStart, { passive: false });
   document.addEventListener('touchmove', onDragMove, { passive: false });
   document.addEventListener('touchend', onDragEnd);
+  // 触屏 tap（未拖动）触发摸摸；preventDefault 阻断随后的合成 click 避免重复
+  ele.addEventListener('touchend', function(e) {
+    if (dragging && !dragMoved) {
+      if (e.cancelable) e.preventDefault();
+      click();
+    }
+  });
+
+  // ------- 生命周期管理（供宿主页面调用） -------
+  // 隐藏时暂停动画循环并收起气泡，避免 display:none 后定时器仍常驻空转
+  ele.pausePet = function() {
+    if (timer) { clearInterval(timer); timer = null; }
+    clearTimeout(bubbleHideTimeout);
+    bubble.style.opacity = '0';
+    bubble.style.transform = 'translateY(4px)';
+  };
+  ele.resumePet = function() {
+    if (!timer) timer = setInterval(update, 150);
+  };
+  // 彻底销毁：停定时器、移除 document 级监听与 DOM 节点
+  ele.destroyPet = function() {
+    ele.pausePet();
+    document.removeEventListener('mousemove', onDragMove);
+    document.removeEventListener('mouseup', onDragEnd);
+    document.removeEventListener('touchmove', onDragMove);
+    document.removeEventListener('touchend', onDragEnd);
+    ele.remove();
+    bubble.remove();
+  };
 
   return ele;
 }

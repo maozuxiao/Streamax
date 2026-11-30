@@ -126,7 +126,6 @@
       panelTitle: 'AI 助手',
       ctxNone: '未选中内容',
       ctxSel: '正在编辑：选中 {n} 字',
-      empty: '选中一段文字，即可让 AI 帮你重写、润色或精简',
       placeholder: '追问，例如「再正式一点」',
       chat: '对话',
       generating: '生成中…',
@@ -196,7 +195,6 @@
       panelTitle: 'AI Assistant',
       ctxNone: 'No selection',
       ctxSel: 'Editing: {n} chars selected',
-      empty: 'Select some text, then let AI rewrite, polish or condense it',
       placeholder: 'Ask a follow-up, e.g. "make it more formal"',
       chat: 'Chat',
       generating: 'Generating…',
@@ -289,7 +287,6 @@
     attachments: []     // 待发送的图片附件：{ id, url, name }
   }
 
-  var deletedBuiltins = []
   var lastMouse = { x: null, y: null }
   var selTimer = null
 
@@ -404,7 +401,6 @@
     var data = loadStore()
     data.items = data.items.filter(function (x) { return !x || x.id !== p.id })
     if (p.builtin && data.deletedBuiltins.indexOf(p.id) === -1) data.deletedBuiltins.push(p.id)
-    deletedBuiltins = data.deletedBuiltins
     saveStore(data)
   }
 
@@ -738,6 +734,27 @@
     return parts
   }
 
+  /**
+   * 发送前裁剪历史图片：仅保留最近 2 轮 user 消息的 image_url，
+   * 更早的降级为占位文本，避免 base64 图片跨轮常驻、请求体无限膨胀。
+   * 会话 DOM 展示不受影响（画廊用的是 attachments 快照）。
+   */
+  function historyForSend(history) {
+    var userIdx = []
+    for (var i = history.length - 1; i >= 0; i--) if (history[i].role === 'user') userIdx.push(i)
+    var keep = {}
+    for (var k = 0; k < Math.min(2, userIdx.length); k++) keep[userIdx[k]] = true
+    return history.map(function (m, idx) {
+      if (!Array.isArray(m.content) || keep[idx]) return m
+      return {
+        role: m.role,
+        content: m.content.map(function (p) {
+          return (p && p.type === 'image_url') ? { type: 'text', text: '[image omitted]' } : p
+        })
+      }
+    })
+  }
+
   // ================================================================ 附件（粘贴 / 拖拽图片）
 
   function addAttachment(file) {
@@ -931,7 +948,7 @@
 
     // 自由提问走问答系统提示；内置指令（改写/润色…）走严格的「只输出 Markdown」提示。
     var sys = opts.qa ? systemPromptQA() : systemPrompt()
-    var messages = [{ role: 'system', content: sys }].concat(state.history)
+    var messages = [{ role: 'system', content: sys }].concat(historyForSend(state.history))
     var msg = appendAiMsg()
     if (!msg) return
 
@@ -988,7 +1005,7 @@
       if (msg.text) msg.text.textContent = text
       if (msg.caret) msg.caret.style.display = 'none'
 
-      var retry = function () { state.history = snapshot; runTurn(content, display, opts) }
+      var retry = function () { if (state.busy) return; state.history = snapshot; runTurn(content, display, opts) }
       // 改写类（非问答）：只要锁定了替换目标就提供「应用到文档」入口
       // 问答类：仅当本轮确实基于「选中片段」时才提供，避免把回答误替换整篇文档
       var canApply = !!runSel && (!opts.qa || (opts.scope && opts.scope.kind === 'sel'))
@@ -1018,6 +1035,8 @@
   }
 
   function runPreset(p) {
+    // busy 检查必须前置：生成中点快捷指令不能先清 history（请求并未发出，上下文会丢）
+    if (state.busy) return
     var scope = resolveScope()
     state.scopeKind = scope.kind
     state.sel = scope.sel
@@ -1480,8 +1499,8 @@
     set('aiSettingsBtn', t('settings'), 'title')
     set('aiPanelCloseBtn', t('close'), 'title')
     set('aiDiffDiscard', t('cancel'))
-    set('aiDiffRetry', t('delete') === '' ? '' : t('retry') || '重试')
-    set('aiDiffAccept', '接受并替换')
+    set('aiDiffRetry', t('retry'))
+    set('aiDiffAccept', t('accept'))
 
     var labels = {
       statLines: curLang() === 'en' ? '+{add} / -{del} lines' : '+{add} 行 / -{del} 行',

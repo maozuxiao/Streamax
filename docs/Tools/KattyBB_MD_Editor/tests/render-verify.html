@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KattyBB 渲染自动化验证</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; margin: 0; background: #faf8f7; color: #443a3e; }
+  header { padding: 16px 24px; background: #fff; border-bottom: 1px solid #eee; position: sticky; top: 0; }
+  header h1 { font-size: 18px; margin: 0 0 4px; }
+  header p { margin: 0; font-size: 12px; color: #9a8f93; }
+  #summary { font-weight: 700; }
+  #summary.ok { color: #2e7d32; }
+  #summary.bad { color: #c62828; }
+  table { border-collapse: collapse; width: calc(100% - 48px); margin: 16px 24px; background: #fff; font-size: 13px; }
+  th, td { border: 1px solid #eee; padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #f5f2f1; }
+  td.pass { color: #2e7d32; font-weight: 700; }
+  td.fail { color: #c62828; font-weight: 700; }
+  iframe { width: calc(100% - 48px); height: 420px; margin: 0 24px 24px; border: 1px solid #ddd; border-radius: 8px; background: #fff; }
+  button { margin-left: 12px; padding: 6px 14px; border: 1px solid #e8859b; color: #e8859b; background: #fff; border-radius: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>KattyBB 渲染自动化验证 <button id="rerun">重新运行</button></h1>
+  <p>iframe 加载真实 index.html，注入全量 Markdown 后断言预览 DOM。已禁用 iframe 内持久化，不会改动本地草稿。</p>
+  <p id="summary">运行中…</p>
+</header>
+<table id="results">
+  <thead><tr><th style="width:40px">#</th><th style="width:220px">检查项</th><th style="width:70px">结果</th><th>说明</th></tr></thead>
+  <tbody></tbody>
+</table>
+<iframe id="app" src="../index.html"></iframe>
+<script>
+var TEST_MD = [
+  '# H1 标题', '## H2 标题', '### H3 标题', '#### H4', '##### H5', '###### H6', '',
+  '[TOC]', '',
+  '**加粗** *斜体* ~~删除~~ ==高亮== <kbd>Ctrl</kbd> `行内代码`', '',
+  '[链接](https://example.com) ![图片alt](https://example.com/a.png)', '',
+  '| 列A | 列B |', '| --- | --- |', '| 1 | 2 |', '| 3 | 4 |', '',
+  '- [ ] 未完成任务', '- [x] 已完成任务', '',
+  '> 引用块', '',
+  '> [!NOTE]', '> 提示内容', '',
+  '```js', 'var a = 1;', '```', '',
+  '```mermaid', 'graph TD; A[Start]-->B[End];', '```', '',
+  '行内公式 $E=mc^2$ 结束', '',
+  '$$', '\\int_0^1 x^2 dx', '$$', '',
+  '脚注引用[^1]', '',
+  '[^1]: 脚注内容', '',
+  '<iframe src="https://example.com/embed" width="560" height="315"></iframe>', '',
+  '---', '',
+  '<svg/onload=alert(1)>', '<img src=x onerror=alert(1)>', '[bad](javascript:alert(1))', ''
+].join('\n');
+
+function run() {
+  var iframe = document.getElementById('app');
+  var win = iframe.contentWindow;
+  var tbody = document.querySelector('#results tbody');
+  tbody.innerHTML = '';
+  var summary = document.getElementById('summary');
+  summary.textContent = '运行中…';
+  summary.className = '';
+
+  // 禁用 iframe 内持久化，保护用户本地草稿
+  win.saveToStorage = function(){};
+  win.flushSaveToStorage = function(){};
+  win.persistTabs = function(){};
+
+  win.editor.value = TEST_MD;
+  win.updatePreviewNow();
+
+  var checks = [];
+  function add(name, fn) { checks.push({ name: name, fn: fn }); }
+  var P = function(){ return win.document.getElementById('preview'); };
+
+  add('六级标题 + id', function(){ var h = P().querySelectorAll('h1,h2,h3,h4,h5,h6'); return h.length >= 6 && P().querySelector('h1').id; });
+  add('目录 TOC 生成', function(){ var t = P().querySelector('.toc'); return t && t.querySelectorAll('a').length >= 6; });
+  add('加粗/斜体/删除', function(){ return P().querySelector('strong') && P().querySelector('em') && P().querySelector('del,s'); });
+  add('高亮 mark', function(){ return !!P().querySelector('mark'); });
+  add('kbd', function(){ return !!P().querySelector('kbd'); });
+  add('行内代码', function(){ return !!P().querySelector('code'); });
+  add('链接 href', function(){ var a = P().querySelector('a[href="https://example.com"]'); return !!a; });
+  add('图片 src/alt', function(){ var i = P().querySelector('img'); return i && i.getAttribute('alt') === '图片alt'; });
+  add('表格', function(){ var t = P().querySelector('table'); return t && t.querySelectorAll('tbody tr').length === 2; });
+  add('任务列表勾选', function(){ return P().querySelectorAll('input[type=checkbox]').length === 2; });
+  add('引用块', function(){ return !!P().querySelector('blockquote'); });
+  add('GitHub Alert', function(){ return !!P().querySelector('.alert, .md-alert, .markdown-alert'); });
+  add('围栏代码块', function(){ return !!P().querySelector('pre.md-fences, pre'); });
+  add('代码语言标签', function(){ return !!P().querySelector('.code-lang-label'); });
+  add('mermaid 渲染 SVG', function(){ return !!P().querySelector('.mermaid svg'); });
+  add('行内公式 KaTeX', function(){ return !!P().querySelector('.katex-inline, .katex'); });
+  add('块级公式 KaTeX', function(){ return !!P().querySelector('.katex-block'); });
+  add('脚注引用', function(){ return !!P().querySelector('.footnote-ref, sup[id^=fnref]'); });
+  add('脚注列表', function(){ return !!P().querySelector('.footnotes, .footnote-item'); });
+  add('iframe 保留', function(){ var f = P().querySelector('iframe'); return f && f.getAttribute('src') === 'https://example.com/embed'; });
+  add('水平线 hr', function(){ return !!P().querySelector('hr'); });
+  add('XSS: 无 onload/onerror', function(){ return !P().querySelector('[onload],[onerror]'); });
+  add('XSS: 无 javascript: 链接', function(){ var bad = P().querySelectorAll('a[href]'); for (var i=0;i<bad.length;i++){ if (/^javascript:/i.test(bad[i].getAttribute('href'))) return false; } return true; });
+  add('XSS: svg onload 被剥离', function(){ return !P().querySelector('svg[onload], [onload]'); });
+
+  var deadline = Date.now() + 12000;
+  function evaluate() {
+    var rows = [];
+    var pending = false;
+    for (var i = 0; i < checks.length; i++) {
+      var ok = false, note = '';
+      try { ok = !!checks[i].fn(); } catch (e) { ok = false; note = String(e); }
+      // 异步资源（mermaid/katex/hljs）未就绪时视为 pending 而非 fail
+      if (!ok && /mermaid|KaTeX|语言标签/.test(checks[i].name) && Date.now() < deadline) pending = true;
+      rows.push({ name: checks[i].name, ok: ok, note: note });
+    }
+    if (pending) { setTimeout(evaluate, 400); return; }
+    var pass = 0;
+    tbody.innerHTML = '';
+    rows.forEach(function(r, idx) {
+      if (r.ok) pass++;
+      var tr = document.createElement('tr');
+      tr.innerHTML = '<td>' + (idx+1) + '</td><td>' + r.name + '</td><td class="' + (r.ok?'pass':'fail') + '">' + (r.ok?'PASS':'FAIL') + '</td><td>' + (r.note || (r.ok?'':'未检测到预期 DOM')) + '</td>';
+      tbody.appendChild(tr);
+    });
+    summary.textContent = pass + ' / ' + rows.length + ' 通过';
+    summary.className = (pass === rows.length) ? 'ok' : 'bad';
+  }
+  setTimeout(evaluate, 600);
+}
+document.getElementById('rerun').addEventListener('click', function(){ document.getElementById('app').contentWindow.location.reload(); setTimeout(run, 1200); });
+document.getElementById('app').addEventListener('load', function(){ setTimeout(run, 800); });
+</script>
+</body>
+</html>
