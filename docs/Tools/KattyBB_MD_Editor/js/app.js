@@ -7399,7 +7399,7 @@ resetUndo();
 
 // ===== 关于弹窗（v1.14.0）=====
 // 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.15.5';
+var APP_VERSION = '1.15.6';
 var APP_RELEASE_DATE = '2026-11-30';
 
 function openAboutModal() {
