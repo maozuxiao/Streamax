@@ -48,4 +48,5 @@
 | 1.15.5  | 2026-11-30 | 关于弹窗文案调整：Katty 为人名而非猫咪，副标题由「一只猫咪陪你写 Markdown」改为「Katty 的 Markdown 编辑器 —— 打开即写，实时预览，一键导出」（中英双语同步） |
 | 1.15.6  | 2026-11-30 | 修复关于弹窗按钮在 Animal Island 主题下被裸 `button` 的 3D 阴影/内边距污染：关闭 × 改为 flex 居中、清除 padding/box-shadow/font-weight/transform，正常居中；「查看完整更新日志」由带框按钮改为小号纯文字链接（去 3D 阴影、缩小 padding/字号）。选择器加 `.about-card` 前缀提升特异性，避免被主题 `button:hover` 压制 |
 | 1.15.7  | 2026-11-30 | 重新设计目录悬浮按钮位置：原 `top:100px` 与标签栏「新建文档 +」重合，改为右侧垂直居中（`top:50%; margin-top:-22px`），避开顶部标签栏与底部 toast/状态栏；展开面板加 `max-height:min(60vh,420px)` 防短屏溢出 |
+| 1.15.8  | 2026-11-30 | 1. 修复 Animal Island 主题下「新建文档 +」图标不显示：主题 `button{padding:4px 12px}` 泄漏进 26×26 按钮，border-box 下内容宽被挤到 0、svg 被 flex 压缩消失；重置 `padding:0` 并禁止 svg 收缩<br />2. 目录悬浮按钮支持**拖拽 + 位置记忆**：pointer events 拖拽（位移>4px 判拖拽、抑制合成 click）、视口边界 clamp（避开标签栏/状态栏）、localStorage 记忆坐标刷新恢复、resize 自动 clamp、展开面板按位置自动翻转防溢出、双击复位默认位置；`transition` 不再作用于 left/top 保证落点即时 |
 

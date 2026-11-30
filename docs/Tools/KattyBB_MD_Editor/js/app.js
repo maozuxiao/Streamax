@@ -2904,7 +2904,110 @@ function scrollToHeading(slug, occ, tocIndex) {
 function toggleTocFloat() {
   var btn = document.getElementById('tocFloatBtn');
   btn.classList.toggle('open');
+  if (btn.classList.contains('open')) positionTocPanel();
 }
+
+// ===== 目录悬浮按钮拖拽 + 位置记忆（v1.15.8）=====
+var TOC_POS_KEY = 'kattybb-toc-pos';
+function tocSafeBounds() {
+  var tabBar = document.getElementById('tabBar');
+  var status = document.querySelector('.statusbar');
+  return {
+    top: (tabBar ? tabBar.getBoundingClientRect().bottom : 0) + 8,
+    bottom: (status ? status.getBoundingClientRect().top : window.innerHeight) - 8,
+    left: 8,
+    right: window.innerWidth - 8
+  };
+}
+function clampTocPos(x, y) {
+  var b = tocSafeBounds();
+  return {
+    x: Math.max(b.left, Math.min(x, b.right - 44)),
+    y: Math.max(b.top, Math.min(y, b.bottom - 44))
+  };
+}
+function applyTocPos(x, y) {
+  var btn = document.getElementById('tocFloatBtn');
+  var p = clampTocPos(x, y);
+  btn.style.left = p.x + 'px';
+  btn.style.top = p.y + 'px';
+  btn.style.right = 'auto';
+  btn.style.marginTop = '0';
+}
+function resetTocPos() {
+  var btn = document.getElementById('tocFloatBtn');
+  btn.style.left = ''; btn.style.top = ''; btn.style.right = ''; btn.style.marginTop = '';
+  storeRemove(TOC_POS_KEY);
+}
+/** 展开面板按按钮位置自动翻转，防溢出视口 */
+function positionTocPanel() {
+  var btn = document.getElementById('tocFloatBtn');
+  var panel = btn.querySelector('.toc-float-panel');
+  if (!panel) return;
+  var r = btn.getBoundingClientRect();
+  var ph = Math.min(window.innerHeight * 0.6, 420);
+  if (r.bottom + 8 + ph > window.innerHeight) {
+    panel.style.top = 'auto'; panel.style.bottom = 'calc(100% + 8px)';
+  } else {
+    panel.style.top = ''; panel.style.bottom = '';
+  }
+  if (r.right < 248) { panel.style.right = 'auto'; panel.style.left = '0'; }
+  else { panel.style.right = ''; panel.style.left = ''; }
+}
+function initTocDrag() {
+  var btn = document.getElementById('tocFloatBtn');
+  if (!btn) return;
+  var saved = null;
+  try { saved = JSON.parse(storeGet(TOC_POS_KEY) || 'null'); } catch (e) {}
+  if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') applyTocPos(saved.x, saved.y);
+
+  var dragging = false, moved = false, suppress = false;
+  var sx = 0, sy = 0, ox = 0, oy = 0;
+  btn.addEventListener('pointerdown', function (e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    var r = btn.getBoundingClientRect();
+    dragging = true; moved = false;
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+    try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  btn.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+    moved = true;
+    btn.classList.add('dragging');
+    applyTocPos(ox + dx, oy + dy);
+    e.preventDefault();
+  });
+  function endDrag(e) {
+    if (!dragging) return;
+    dragging = false;
+    btn.classList.remove('dragging');
+    try { btn.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (moved) {
+      suppress = true; // 拖拽后的合成 click 不应当作「展开目录」
+      var r = btn.getBoundingClientRect();
+      storeSet(TOC_POS_KEY, JSON.stringify({ x: r.left, y: r.top }));
+      positionTocPanel();
+    }
+  }
+  btn.addEventListener('pointerup', endDrag);
+  btn.addEventListener('pointercancel', endDrag);
+  btn.addEventListener('click', function (e) {
+    if (suppress) { suppress = false; e.stopPropagation(); e.preventDefault(); }
+  }, true);
+  btn.addEventListener('dblclick', function (e) {
+    e.preventDefault();
+    resetTocPos();
+    positionTocPanel();
+  });
+  window.addEventListener('resize', function () {
+    var s = null;
+    try { s = JSON.parse(storeGet(TOC_POS_KEY) || 'null'); } catch (err) {}
+    if (s && typeof s.x === 'number' && typeof s.y === 'number') applyTocPos(s.x, s.y);
+  });
+}
+initTocDrag();
 
 /**
  * 监听预览面板滚动，高亮当前目录项
@@ -7399,7 +7502,7 @@ resetUndo();
 
 // ===== 关于弹窗（v1.14.0）=====
 // 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.15.7';
+var APP_VERSION = '1.15.8';
 var APP_RELEASE_DATE = '2026-11-30';
 
 function openAboutModal() {
