@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="css/themes/bloom-petal.css" id="theme-link">
 <script src="js/lib/marked.min.js"></script>
 <script src="js/lib/purify.min.js"></script>
-<script src="js/site-pet.js?v=1.16.0"></script>
+<script src="js/site-pet.js?v=1.16.2"></script>
 <style>
 /* 全局基础变量：供所有主题（尤其 Blooom 暗色主题）引用，
    其 :root 依赖 --white-rgb / --black-rgb 但自身未定义，会导致相关 rgba() 声明失效 */
@@ -2098,14 +2098,19 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 /* 消息气泡内的文字段落（与图片画廊分离，便于复制时剥离图片） */
 .ai-bubble-text { white-space: pre-wrap; word-break: break-word; }
 
-/* 单条消息的「复制为 Markdown」按钮：悬停消息时浮现 */
+/* 单条消息的「复制为 Markdown」：回复完成后常驻元信息行（不再仅悬停浮现），一键复制 */
 .ai-msg { position: relative; }
-.ai-copy { position: absolute; top: -8px; right: 0; opacity: 0; pointer-events: none; padding: 3px; }
-.ai-copy svg { width: 14px; height: 14px; }
-.ai-msg:hover .ai-copy { opacity: 1; pointer-events: auto; }
-/* 消息元信息（时间 · 模型）：弱化小字，不抢气泡视觉 */
-.ai-meta { margin-top: 3px; font-size: 10px; color: var(--kbai-muted); opacity: .75; }
-.ai-msg.user .ai-meta { text-align: right; }
+.ai-copy { display: none; position: static; padding: 2px; margin-left: auto; opacity: .65; }
+.ai-copy svg { width: 13px; height: 13px; }
+.ai-copy:hover { opacity: 1; }
+.ai-copy.ok { opacity: 1; color: #2e9e5b; }
+/* 消息元信息（时间 · 模型 + 快捷复制）：弱化小字，不抢气泡视觉 */
+.ai-meta { margin-top: 3px; font-size: 10px; color: var(--kbai-muted); opacity: .75; display: flex; align-items: center; gap: 6px; }
+.ai-meta .ai-copy { display: grid; }
+.ai-msg.user .ai-meta { justify-content: flex-end; }
+.ai-msg.user .ai-copy { margin-left: 0; order: -1; }
+/* 选区任务的「应用到文档」入口：强调色描边，回复完成后一眼可见 */
+.ai-apply { border-color: var(--kbai-accent); color: var(--kbai-accent); font-weight: 600; }
 
 /* AI 回复的 Markdown 渲染容器：流式期间是纯文本，结束后切换到这里 */
 .ai-bubble.md { white-space: normal; }
@@ -2150,14 +2155,23 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 .ai-att-doc .nm { font-size: 11px; color: var(--kbai-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-att-doc .sz { font-size: 10px; color: var(--kbai-muted); }
 
-/* 会话管理浮层：面板头部下拉，不新增侧边栏，保持窄面板外观 */
+/* 全局兜底：hidden 属性必须真正隐藏元素。
+   作者样式（如 .ai-session-pop{display:flex}）会覆盖 UA 的 [hidden]{display:none}，
+   导致弹层「属性已隐藏但视觉常开」、按钮看似无响应。!important 确保 hidden 永远生效。 */
+[hidden] { display: none !important; }
+
+/* 会话管理浮层：默认收起，点击头部按钮弹出；半透明遮罩标明「临时弹层」，
+   点遮罩 / Esc / 选中会话即关闭（交互参照成熟对话产品的历史抽屉） */
 .ai-panel-inner { position: relative; }
+.ai-session-scrim { position: absolute; inset: 0; z-index: 25; background: rgba(15, 23, 42, .18); }
 .ai-session-pop {
   position: absolute; top: 44px; left: 8px; right: 8px; z-index: 30;
   max-height: min(60vh, 380px); display: flex; flex-direction: column;
   background: var(--kbai-bg); border: 1px solid var(--kbai-border); border-radius: 10px;
   box-shadow: 0 10px 26px rgba(0, 0, 0, .18); overflow: hidden;
+  animation: aiPopIn .16s var(--kbai-ease);
 }
+@keyframes aiPopIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .ai-session-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--kbai-border); flex: none; }
 .ai-session-head .ttl { font-size: 12px; font-weight: 600; color: var(--kbai-text); margin-right: auto; }
 .ai-session-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
@@ -2735,7 +2749,7 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
   <button class="toolbar-logo" id="aboutBtn" type="button" onclick="openAboutModal()" title="关于 KattyBB">
     <svg class="brand-cat" width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 4l3.6 2.7a8.6 8.6 0 0 1 8.8 0L20 4v7.5a8 8 0 0 1-16 0z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="9" cy="11" r="1.1" fill="currentColor"/><circle cx="15" cy="11" r="1.1" fill="currentColor"/><path d="M10.8 14.2h2.4l-1.2 1.5z" fill="currentColor"/></svg>
     <span class="brand-name"><em>Katty</em>BB</span>
-    <span class="brand-ver" id="brandVerChip">v1.16.0</span>
+    <span class="brand-ver" id="brandVerChip">v1.16.2</span>
   </button>
 
   <!-- 工具栏收起/展开。必须是 .toolbar 的最后一个直接子元素：
@@ -3077,6 +3091,7 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
         </div>
       </div>
 
+      <div class="ai-session-scrim" id="aiSessionScrim" hidden></div>
       <div class="ai-session-pop" id="aiSessionPop" hidden>
         <div class="ai-session-head">
           <span class="ttl" id="aiSessionTitle">会话</span>
@@ -3146,7 +3161,7 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
     </div>
     <div class="about-version-row">
       <span class="about-ver-label" id="aboutVerLabel">当前版本</span>
-      <span class="about-ver" id="aboutVersion">v1.16.0</span>
+      <span class="about-ver" id="aboutVersion">v1.16.2</span>
       <span class="about-date" id="aboutDate">2026-11-30</span>
     </div>
     <div class="about-features" id="aboutFeatures"></div>
@@ -3256,10 +3271,10 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 
 <script src="js/lib/turndown.js"></script>
 <script src="js/lib/turndown-plugin-gfm.js"></script>
-<script src="js/app.js?v=1.16.0"></script>
-<script src="js/ai-bridge.js?v=1.16.0"></script>
-<script src="js/ai-diff.js?v=1.16.0"></script>
-<script src="js/ai.js?v=1.16.0"></script>
+<script src="js/app.js?v=1.16.2"></script>
+<script src="js/ai-bridge.js?v=1.16.2"></script>
+<script src="js/ai-diff.js?v=1.16.2"></script>
+<script src="js/ai.js?v=1.16.2"></script>
 
 <!-- 插入弹窗 -->
 <div class="fmt-modal-overlay" id="fmtModalOverlay" onclick="closeFmtModal()">

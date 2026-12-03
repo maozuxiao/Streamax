@@ -433,12 +433,14 @@
   }
   function uid() { return 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }
 
-  /** 气泡下方的弱化元信息行（时间 · 模型）。 */
+  /** 气泡下方的弱化元信息行（时间 · 模型），并把快捷复制按钮收进该行常驻显示。 */
   function appendMeta(wrap, ts, model) {
     if (!wrap) return null
     var el = document.createElement('div')
     el.className = 'ai-meta'
     el.textContent = model ? fmtTime(ts) + ' · ' + model : fmtTime(ts)
+    var cp = wrap.querySelector('.ai-copy')
+    if (cp) el.appendChild(cp)
     wrap.appendChild(el)
     return el
   }
@@ -620,6 +622,8 @@
     if (!pop) return
     renderSessionList()
     pop.hidden = false
+    var scrim = $('aiSessionScrim')
+    if (scrim) scrim.hidden = false
     sessionPopOpen = true
     var btn = $('aiSessionBtn')
     if (btn) btn.classList.add('active')
@@ -627,6 +631,8 @@
   function closeSessionPop() {
     var pop = $('aiSessionPop')
     if (pop) pop.hidden = true
+    var scrim = $('aiSessionScrim')
+    if (scrim) scrim.hidden = true
     sessionPopOpen = false
     state.sessionManage = false
     state.sessionSelected = {}
@@ -984,12 +990,18 @@
     return wrap
   }
 
-  /** 给消息气泡挂一个「复制为 Markdown」按钮（悬停出现）。 */
+  /** 给消息挂「复制为 Markdown」按钮：回复完成（挂元信息）后常驻元信息行，复制成功短暂变勾。 */
   function appendCopyBtn(wrap, role) {
     var b = iconBtn(
       '<rect x="7" y="7" width="9" height="9" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
       t('copyMsg'),
-      function () { copyMsgMarkdown(wrap, role) }
+      function () {
+        copyMsgMarkdown(wrap, role)
+        var old = b.innerHTML
+        b.classList.add('ok')
+        b.innerHTML = '<svg viewBox="0 0 20 20" fill="none"><path d="M4.5 10.5l3.6 3.8 7.4-8.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        setTimeout(function () { b.classList.remove('ok'); b.innerHTML = old }, 1200)
+      }
     )
     b.className = 'ai-icon-btn ai-copy'
     b.type = 'button'
@@ -1445,9 +1457,13 @@
       sess.title = makeTitle(display || (Array.isArray(content) ? '' : content))
     }
 
-    // 替换目标锁定为发起时的作用范围（追问场景沿用会话首轮的范围）。
+    // 替换目标锁定为发起时的作用范围；追问轮沿用本会话首轮锁定的范围（存于会话对象，
+    // 不入库——刷新后选区偏移可能已失效，恢复的历史不挂应用入口）。
     // 若改用实时的选区，生成过程中用户一改选，diff 就会比对错位。
-    var runSel = (opts.scope && opts.scope.sel) ? opts.scope.sel : null
+    var sessScope = activeSession()
+    if (opts.scope && sessScope) sessScope._scope = opts.scope
+    var inheritScope = opts.scope || (sessScope && sessScope._scope) || null
+    var runSel = inheritScope ? inheritScope.sel : null
     state.baseSel = runSel
 
     // 自由提问走问答系统提示；内置指令（改写/润色…）走严格的「只输出 Markdown」提示。
@@ -1515,8 +1531,8 @@
 
       var retry = function () { if (state.busy) return; state.history = snapshot; runTurn(content, display, opts) }
       // 改写类（非问答）：只要锁定了替换目标就提供「应用到文档」入口
-      // 问答类：仅当本轮确实基于「选中片段」时才提供，避免把回答误替换整篇文档
-      var canApply = !!runSel && (!opts.qa || (opts.scope && opts.scope.kind === 'sel'))
+      // 问答类：仅当会话确实基于「选中片段」时才提供（含追问轮），避免把回答误替换整篇文档
+      var canApply = !!runSel && (!opts.qa || (inheritScope && inheritScope.kind === 'sel'))
       if (canApply) addApplyButton(msg, runSel, text, retry)
       if (opts.autoDiff && runSel) openDiffFor(runSel, text, retry)
     }).catch(function (err) {
@@ -1601,6 +1617,8 @@
     // 同时清掉「选中上下文」与待发送的图片附件：清空会话不该残留上一次的选区与图片
     state.sel = null
     state.scopeKind = null
+    var clearedSess = activeSession()
+    if (clearedSess) clearedSess._scope = null
     clearAttachments()
     // 同步清除编辑器中的选区/高亮，让「选中的部分」一并复位（不移动光标位置）
     var ed = getEditor()
@@ -2298,7 +2316,8 @@
       if (e.key !== 'Escape') return
       var diff = $('aiDiffOverlay')
       var setg = $('aiSettingsOverlay')
-      if (diff && !diff.hidden) { if (global.AiDiff) global.AiDiff.close(); return }
+      // diff 关闭有 180ms 淡出（hidden 延迟置位），淡出期间视为已关闭，Esc 应继续作用于下层弹层
+      if (diff && !diff.hidden && diff.classList.contains('show')) { if (global.AiDiff) global.AiDiff.close(); return }
       if (setg && !setg.hidden) { closeModal('aiSettingsOverlay'); return }
       if (sessionPopOpen) { closeSessionPop(); return }
       if (promptPopOpen) { closePromptPop(); return }
@@ -2331,7 +2350,10 @@
       syncCtx()
       scheduleSessionSave()
       renderSessionList()
+      closeSessionPop()   // 新建后收起弹层，直接回到空白对话（成熟产品同款交互）
     })
+    var sessScrim = $('aiSessionScrim')
+    if (sessScrim) sessScrim.addEventListener('mousedown', function () { closeSessionPop() })
     var sessManage = $('aiSessionManage')
     if (sessManage) sessManage.addEventListener('click', function () {
       state.sessionManage = !state.sessionManage
