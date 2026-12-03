@@ -15,6 +15,14 @@
 
   var $ = function (id) { return document.getElementById(id) }
   var STORE_KEY = 'kattybb-ai-prompts'
+  var SESSION_KEY = 'kattybb-ai-sessions'
+  var SESSION_MAX = 30                 // 会话条数上限
+  var SESSION_BYTES_MAX = 2 * 1024 * 1024  // 会话存档字节上限（超出从最旧丢弃）
+  var IMG_MAX_BYTES = 8 * 1024 * 1024  // 单张图片上限
+  var DOC_MAX_BYTES = 2 * 1024 * 1024  // 单个文本附件上限
+  var DOC_TEXT_CAP = 120000            // 文本附件注入模型的字符上限
+  var IMG_MAX_DIM = 1600               // 图片压缩最长边
+  var DOC_EXT = /\.(txt|md|markdown|log|csv|json|xml|ya?ml|ini|conf|html?|js|ts|py|java|c|cpp|h|sh|bat|ps1|sql|toml|properties|env)$/i
 
   // ================================================================ 内置指令
 
@@ -188,7 +196,29 @@
       noDoc: '编辑器内容为空，无法基于全文提问',
       imgAdded: '已添加 {n} 张图片',
       imgRemoved: '已移除图片',
-      pasteImgHint: '可粘贴 / 拖入图片一起提问（部分模型支持读图）'
+      pasteImgHint: '可粘贴 / 拖入图片一起提问（部分模型支持读图）',
+      sessions: '会话',
+      sessionNew: '＋ 新建',
+      sessionManage: '管理',
+      sessionDone: '完成',
+      sessionSelectAll: '全选',
+      sessionDeleteSel: '删除所选',
+      sessionEmpty: '暂无会话',
+      sessionRename: '重命名',
+      sessionDelete: '删除会话',
+      sessionDeleted: '已删除会话',
+      newSession: '新会话',
+      docAdded: '已添加 {n} 个附件',
+      docTooBig: '文件超过 {n}MB 上限',
+      imgTooBig: '图片超过 {n}MB 上限',
+      unsupportedFile: '不支持的文件类型（仅图片与文本类文档）',
+      docTruncated: '（仅保留前 {n} 字符）',
+      attachFile: '附件文件',
+      testConn: '测试连接',
+      testConnRunning: '测试中…',
+      testConnOk: '连接成功：{model}',
+      testConnFail: '连接失败：{msg}',
+      imagesOmitted: '[图片 ×{n}]'
     },
     en: {
       ai: 'AI',
@@ -257,7 +287,29 @@
       noDoc: 'The editor is empty, cannot ask about the document',
       imgAdded: 'Added {n} image(s)',
       imgRemoved: 'Image removed',
-      pasteImgHint: 'Paste or drop images to ask together (some models can read images)'
+      pasteImgHint: 'Paste or drop images to ask together (some models can read images)',
+      sessions: 'Sessions',
+      sessionNew: '＋ New',
+      sessionManage: 'Manage',
+      sessionDone: 'Done',
+      sessionSelectAll: 'Select all',
+      sessionDeleteSel: 'Delete selected',
+      sessionEmpty: 'No sessions',
+      sessionRename: 'Rename',
+      sessionDelete: 'Delete session',
+      sessionDeleted: 'Session deleted',
+      newSession: 'New session',
+      docAdded: 'Added {n} attachment(s)',
+      docTooBig: 'File exceeds the {n}MB limit',
+      imgTooBig: 'Image exceeds the {n}MB limit',
+      unsupportedFile: 'Unsupported file type (images and text documents only)',
+      docTruncated: ' (only first {n} chars kept)',
+      attachFile: 'Attached file',
+      testConn: 'Test connection',
+      testConnRunning: 'Testing…',
+      testConnOk: 'Connected: {model}',
+      testConnFail: 'Connection failed: {msg}',
+      imagesOmitted: '[image ×{n}]'
     }
   }
 
@@ -284,7 +336,11 @@
     panelOpen: false,
     probeInfo: null,
     model: '',
-    attachments: []     // 待发送的图片附件：{ id, url, name }
+    attachments: [],    // 待发送附件：{ id, kind:'image'|'doc', url?, name, size?, text?, truncated? }
+    sessions: [],       // 多会话存档：{ id, title, createdAt, updatedAt, history[] }
+    activeSessionId: null,
+    sessionManage: false,
+    sessionSelected: {}
   }
 
   var lastMouse = { x: null, y: null }
@@ -319,6 +375,344 @@
 
   var ICON_PENCIL = '<path d="M12.5 3.5l4 4L7 17H3v-4z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
   var ICON_TRASH = '<path d="M4 6h12M8 6V4.5A1.5 1.5 0 0 1 9.5 3h1A1.5 1.5 0 0 1 12 4.5V6M6.5 6l.7 9.5A1.5 1.5 0 0 0 8.7 17h2.6a1.5 1.5 0 0 0 1.5-1.5L13.5 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+  var ICON_LIST = '<path d="M4 5h12M4 10h12M4 15h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+
+  // ================================================================ Markdown 渲染 / 元信息
+
+  /** 独立的 marked 实例：不继承 app.js 的全局 setOptions / 自定义 renderer，
+   *  避免给聊天回复加上预览区的标题 id / 高亮钩子（会与正文目录冲突）。 */
+  var chatMarked = null
+  function getChatMarked() {
+    if (chatMarked) return chatMarked
+    if (global.marked && global.marked.Marked) {
+      try { chatMarked = new global.marked.Marked({ gfm: true, breaks: true }) } catch (e) { chatMarked = null }
+    }
+    return chatMarked
+  }
+
+  /** 流式结束后把纯文本气泡替换为渲染后的 Markdown（复用 app.js 的清洗管线）。 */
+  function renderAiMarkdown(msg, text) {
+    if (!msg || !msg.bubble) return
+    var mk = getChatMarked()
+    var html = null
+    try {
+      html = mk ? mk.parse(text) : (global.marked && global.marked.parse ? global.marked.parse(text) : null)
+    } catch (e) { html = null }
+    if (html == null) { if (msg.text) msg.text.textContent = text; return }
+    if (typeof global.sanitizeMdHtml === 'function') html = global.sanitizeMdHtml(html)
+    if (msg.text && msg.text.parentNode) msg.text.parentNode.removeChild(msg.text)
+    if (msg.caret && msg.caret.parentNode) msg.caret.parentNode.removeChild(msg.caret)
+    var old = msg.bubble.querySelector('.ai-md')
+    if (old) old.parentNode.removeChild(old)
+    var box = document.createElement('div')
+    box.className = 'ai-md'
+    box.innerHTML = html
+    msg.bubble.appendChild(box)
+    msg.bubble.classList.add('md')
+    msg.text = null
+    msg.caret = null
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n }
+  function fmtTime(ts) {
+    var d = new Date(ts || Date.now())
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+  }
+  function fmtSessionTime(ts) {
+    var d = new Date(ts || Date.now())
+    var now = new Date()
+    var sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()
+    if (sameDay) return fmtTime(ts)
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + fmtTime(ts)
+  }
+  function fmtSize(n) {
+    if (n == null) return ''
+    if (n < 1024) return n + ' B'
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'
+    return (n / 1048576).toFixed(1) + ' MB'
+  }
+  function uid() { return 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }
+
+  /** 气泡下方的弱化元信息行（时间 · 模型）。 */
+  function appendMeta(wrap, ts, model) {
+    if (!wrap) return null
+    var el = document.createElement('div')
+    el.className = 'ai-meta'
+    el.textContent = model ? fmtTime(ts) + ' · ' + model : fmtTime(ts)
+    wrap.appendChild(el)
+    return el
+  }
+
+  function makeEmpty() {
+    var empty = document.createElement('div')
+    empty.className = 'ai-empty'
+    empty.id = 'aiEmpty'
+    empty.innerHTML =
+      '<div class="ai-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5l1.9 5.1a3 3 0 0 0 1.8 1.8l5.1 1.9-5.1 1.9a3 3 0 0 0-1.8 1.8L12 20.1l-1.9-5.1a3 3 0 0 0-1.8-1.8L3.2 11.3l5.1-1.9a3 3 0 0 0 1.8-1.8z" fill="#fff"/></svg></div>' +
+      '<div id="aiEmptyText">' + t('empty') + '</div>'
+    return empty
+  }
+
+  // ================================================================ 会话存取
+
+  function loadSessions() {
+    var raw = null
+    try { raw = global.localStorage.getItem(SESSION_KEY) } catch (e) { raw = null }
+    var data = null
+    try { data = raw ? JSON.parse(raw) : null } catch (e) { data = null }
+    if (!data || !Array.isArray(data.list)) data = { list: [], activeId: null }
+    return data
+  }
+  function saveSessions() {
+    try {
+      var payload = JSON.stringify({ list: state.sessions, activeId: state.activeSessionId })
+      // 超配额：从最旧的会话开始丢弃，直到放得下（至少保留当前一条）
+      while (payload.length > SESSION_BYTES_MAX && state.sessions.length > 1) {
+        state.sessions.pop()
+        payload = JSON.stringify({ list: state.sessions, activeId: state.activeSessionId })
+      }
+      global.localStorage.setItem(SESSION_KEY, payload)
+    } catch (e) { /* 存储不可用则仅内存生效 */ }
+  }
+  var sessionSaveTimer = null
+  function scheduleSessionSave() {
+    clearTimeout(sessionSaveTimer)
+    sessionSaveTimer = setTimeout(saveSessions, 400)
+  }
+  function activeSession() {
+    for (var i = 0; i < state.sessions.length; i++) {
+      if (state.sessions[i].id === state.activeSessionId) return state.sessions[i]
+    }
+    return null
+  }
+  function makeTitle(txt) {
+    var s = String(txt || '').replace(/[#>*`\-|]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (!s) return t('newSession')
+    return s.length > 24 ? s.slice(0, 24) + '…' : s
+  }
+  /** 持久化时把多模态 user 内容压成纯文本（图片不入库，避免 base64 撑爆配额）。 */
+  function serializeHistory(history) {
+    return history.map(function (m) {
+      var out = { role: m.role, ts: m.ts || Date.now(), model: m.model || '' }
+      if (Array.isArray(m.content)) {
+        var txt = [], imgs = 0
+        for (var i = 0; i < m.content.length; i++) {
+          var p = m.content[i]
+          if (p && p.type === 'text') txt.push(p.text)
+          else if (p && p.type === 'image_url') imgs++
+        }
+        out.content = txt.join('\n')
+        out.images = imgs
+      } else {
+        out.content = String(m.content == null ? '' : m.content)
+      }
+      return out
+    })
+  }
+  function deserializeHistory(list) {
+    return (list || []).map(function (m) {
+      return { role: m.role, content: m.content || '', ts: m.ts, model: m.model || '' }
+    })
+  }
+  function syncSession() {
+    var s = activeSession()
+    if (!s) return
+    s.history = serializeHistory(state.history)
+    s.updatedAt = Date.now()
+    scheduleSessionSave()
+    renderSessionList()
+  }
+  function createSession() {
+    var s = {
+      id: 's_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title: t('newSession'), createdAt: Date.now(), updatedAt: Date.now(), history: []
+    }
+    state.sessions.unshift(s)
+    if (state.sessions.length > SESSION_MAX) state.sessions.length = SESSION_MAX
+    state.activeSessionId = s.id
+    return s
+  }
+  function resetScope() {
+    state.baseSel = null
+    state.sel = null
+    state.scopeKind = null
+  }
+  function switchSession(id) {
+    if (id === state.activeSessionId) { closeSessionPop(); return }
+    if (state.busy) { if (state.controller) state.controller.abort(); setBusy(false) }
+    syncSession()
+    state.activeSessionId = id
+    var s = activeSession()
+    state.history = s ? deserializeHistory(s.history) : []
+    resetScope()
+    clearAttachments()
+    renderHistory()
+    syncCtx()
+    scheduleSessionSave()
+    renderSessionList()
+    closeSessionPop()
+  }
+  function deleteSession(id) {
+    state.sessions = state.sessions.filter(function (s) { return s.id !== id })
+    delete state.sessionSelected[id]
+    if (state.activeSessionId === id) {
+      if (!state.sessions.length) createSession()
+      state.activeSessionId = state.sessions[0].id
+      var s = activeSession()
+      state.history = deserializeHistory(s.history)
+      resetScope()
+      clearAttachments()
+      renderHistory()
+      syncCtx()
+    }
+    scheduleSessionSave()
+    renderSessionList()
+    toast(t('sessionDeleted'))
+  }
+  function bulkDeleteSessions() {
+    var ids = Object.keys(state.sessionSelected).filter(function (k) { return state.sessionSelected[k] })
+    if (!ids.length) return
+    state.sessions = state.sessions.filter(function (s) { return ids.indexOf(s.id) < 0 })
+    state.sessionSelected = {}
+    if (!state.sessions.length) createSession()
+    if (!activeSession()) {
+      state.activeSessionId = state.sessions[0].id
+      var s = activeSession()
+      state.history = deserializeHistory(s.history)
+      resetScope()
+      clearAttachments()
+      renderHistory()
+      syncCtx()
+    }
+    state.sessionManage = false
+    scheduleSessionSave()
+    renderSessionList()
+    toast(t('sessionDeleted'))
+  }
+  /** 把存档会话渲染回消息流（恢复时不挂「应用到文档」，避免过期选区误替换）。 */
+  function renderHistory() {
+    var box = $('aiMessages')
+    if (!box) return
+    box.innerHTML = ''
+    var s = activeSession()
+    var list = s ? s.history : []
+    if (!list.length) { box.appendChild(makeEmpty()); return }
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i]
+      if (m.role === 'user') {
+        appendUserMsg(m.content, null, m.ts)
+      } else {
+        var msg = appendAiMsg()
+        if (!msg) continue
+        msg.wrap._rawText = m.content
+        renderAiMarkdown(msg, m.content)
+        appendMeta(msg.wrap, m.ts, m.model)
+      }
+    }
+    scrollBottom()
+  }
+
+  // ================================================================ 会话 UI
+
+  var sessionPopOpen = false
+  function openSessionPop() {
+    var pop = $('aiSessionPop')
+    if (!pop) return
+    renderSessionList()
+    pop.hidden = false
+    sessionPopOpen = true
+    var btn = $('aiSessionBtn')
+    if (btn) btn.classList.add('active')
+  }
+  function closeSessionPop() {
+    var pop = $('aiSessionPop')
+    if (pop) pop.hidden = true
+    sessionPopOpen = false
+    state.sessionManage = false
+    state.sessionSelected = {}
+    var btn = $('aiSessionBtn')
+    if (btn) btn.classList.remove('active')
+  }
+  function startRenameSession(row, s) {
+    var titleEl = row.querySelector('.t')
+    if (!titleEl) return
+    var input = document.createElement('input')
+    input.className = 'rename'
+    input.value = s.title || ''
+    titleEl.parentNode.replaceChild(input, titleEl)
+    input.focus()
+    input.select()
+    var done = false
+    function commit() {
+      if (done) return
+      done = true
+      var v = input.value.trim()
+      if (v) s.title = v
+      scheduleSessionSave()
+      renderSessionList()
+    }
+    input.addEventListener('blur', commit)
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); commit() }
+      else if (e.key === 'Escape') { done = true; renderSessionList() }
+    })
+  }
+  function renderSessionList() {
+    var box = $('aiSessionRows')
+    if (!box) return
+    box.innerHTML = ''
+    var bulk = $('aiSessionBulk')
+    if (bulk) bulk.hidden = !state.sessionManage
+    var manageBtn = $('aiSessionManage')
+    if (manageBtn) manageBtn.textContent = state.sessionManage ? t('sessionDone') : t('sessionManage')
+    if (!state.sessions.length) {
+      var em = document.createElement('div')
+      em.className = 'ai-session-empty'
+      em.textContent = t('sessionEmpty')
+      box.appendChild(em)
+      return
+    }
+    for (var i = 0; i < state.sessions.length; i++) {
+      (function (s) {
+        var row = document.createElement('div')
+        row.className = 'ai-session-row' + (s.id === state.activeSessionId ? ' active' : '')
+        if (state.sessionManage) {
+          var cb = document.createElement('input')
+          cb.type = 'checkbox'
+          cb.checked = !!state.sessionSelected[s.id]
+          cb.addEventListener('click', function (e) { e.stopPropagation() })
+          cb.addEventListener('change', function () {
+            state.sessionSelected[s.id] = cb.checked
+            syncBulkBar()
+          })
+          row.appendChild(cb)
+        }
+        var tt = document.createElement('span')
+        tt.className = 't'
+        tt.textContent = s.title || t('newSession')
+        tt.title = s.title || ''
+        row.appendChild(tt)
+        var tm = document.createElement('span')
+        tm.className = 'tm'
+        tm.textContent = fmtSessionTime(s.updatedAt || s.createdAt)
+        row.appendChild(tm)
+        if (!state.sessionManage) {
+          row.appendChild(iconBtn(ICON_PENCIL, t('sessionRename'), function (e) { e.stopPropagation(); startRenameSession(row, s) }))
+          row.appendChild(iconBtn(ICON_TRASH, t('sessionDelete'), function (e) { e.stopPropagation(); deleteSession(s.id) }))
+          row.addEventListener('click', function () { switchSession(s.id) })
+        }
+        box.appendChild(row)
+      })(state.sessions[i])
+    }
+    syncBulkBar()
+  }
+  function syncBulkBar() {
+    var all = $('aiSessionSelectAll')
+    if (!all) return
+    var n = state.sessions.length
+    var sel = Object.keys(state.sessionSelected).filter(function (k) { return state.sessionSelected[k] }).length
+    all.checked = n > 0 && sel === n
+  }
 
   // ================================================================ 指令存取
 
@@ -538,10 +932,36 @@
   /** 在消息气泡里渲染一组图片缩略图（悬停查看大图，参照 CodeBuddy）。 */
   function buildImageGallery(attachments) {
     if (!attachments || !attachments.length) return null
+    var imgs = attachments.filter(function (a) { return a.kind !== 'doc' })
+    if (!imgs.length) return null
     var gal = document.createElement('div')
     gal.className = 'ai-attach-gal'
-    for (var i = 0; i < attachments.length; i++) {
-      gal.appendChild(makeThumb(attachments[i].url))
+    for (var i = 0; i < imgs.length; i++) {
+      gal.appendChild(makeThumb(imgs[i].url))
+    }
+    return gal
+  }
+
+  /** 用户气泡里的文本附件 chip（只读展示文件名，不含正文）。 */
+  function buildDocGallery(attachments) {
+    if (!attachments || !attachments.length) return null
+    var docs = attachments.filter(function (a) { return a.kind === 'doc' })
+    if (!docs.length) return null
+    var gal = document.createElement('div')
+    gal.className = 'ai-attach-gal'
+    for (var i = 0; i < docs.length; i++) {
+      var chip = document.createElement('div')
+      chip.className = 'ai-att-doc'
+      chip.title = docs[i].name
+      var nm = document.createElement('span')
+      nm.className = 'nm'
+      nm.textContent = docs[i].name
+      var sz = document.createElement('span')
+      sz.className = 'sz'
+      sz.textContent = fmtSize(docs[i].size)
+      chip.appendChild(nm)
+      chip.appendChild(sz)
+      gal.appendChild(chip)
     }
     return gal
   }
@@ -576,13 +996,14 @@
     wrap.appendChild(b)
   }
 
-  function appendUserMsg(text, attachments) {
+  function appendUserMsg(text, attachments, ts) {
     var box = $('aiMessages')
     if (!box) return null
     var empty = $('aiEmpty')
     if (empty && empty.parentNode) empty.parentNode.removeChild(empty)
     var wrap = document.createElement('div')
     wrap.className = 'ai-msg user'
+    wrap._rawText = text || ''
     var bub = document.createElement('div')
     bub.className = 'ai-bubble'
     if (text) {
@@ -593,8 +1014,11 @@
     }
     var gal = buildImageGallery(attachments)
     if (gal) bub.appendChild(gal)
+    var dgal = buildDocGallery(attachments)
+    if (dgal) bub.appendChild(dgal)
     wrap.appendChild(bub)
     appendCopyBtn(wrap, 'user')
+    appendMeta(wrap, ts || Date.now(), '')
     box.appendChild(wrap)
     scrollBottom()
     return wrap
@@ -729,7 +1153,15 @@
     var parts = []
     if (text) parts.push({ type: 'text', text: text })
     for (var i = 0; i < attachments.length; i++) {
-      parts.push({ type: 'image_url', image_url: { url: attachments[i].url } })
+      var a = attachments[i]
+      if (a.kind === 'doc') {
+        parts.push({
+          type: 'text',
+          text: '[' + t('attachFile') + ' ' + a.name + ']\n' + a.text + (a.truncated ? fmt(t('docTruncated'), { n: DOC_TEXT_CAP }) : '')
+        })
+      } else {
+        parts.push({ type: 'image_url', image_url: { url: a.url } })
+      }
     }
     return parts
   }
@@ -757,19 +1189,69 @@
 
   // ================================================================ 附件（粘贴 / 拖拽图片）
 
-  function addAttachment(file) {
-    if (!file || file.type.indexOf('image/') !== 0) return
+  function countImages() {
+    return state.attachments.filter(function (a) { return a.kind !== 'doc' }).length
+  }
+
+  /** 图片发送前压缩限幅（最长边 1600 / jpeg .85），小图原样保留，控制请求体。 */
+  function shrinkImage(url, cb) {
+    var img = new Image()
+    img.onload = function () {
+      var w = img.naturalWidth || 0, h = img.naturalHeight || 0
+      if (w <= IMG_MAX_DIM && h <= IMG_MAX_DIM && url.length < 400000) { cb(url); return }
+      var scale = Math.min(1, IMG_MAX_DIM / Math.max(w, h))
+      var cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale))
+      try {
+        var cv = document.createElement('canvas')
+        cv.width = cw; cv.height = ch
+        cv.getContext('2d').drawImage(img, 0, 0, cw, ch)
+        var out = cv.toDataURL('image/jpeg', 0.85)
+        cb(out.length < url.length ? out : url)
+      } catch (e) { cb(url) }
+    }
+    img.onerror = function () { cb(url) }
+    img.src = url
+  }
+
+  function addImageAttachment(file) {
+    if (file.size > IMG_MAX_BYTES) { toast(fmt(t('imgTooBig'), { n: Math.round(IMG_MAX_BYTES / 1048576) })); return }
     var reader = new FileReader()
     reader.onload = function () {
-      state.attachments.push({
-        id: 'att_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        url: String(reader.result),
-        name: file.name || 'image'
+      shrinkImage(String(reader.result), function (out) {
+        state.attachments.push({ id: uid(), kind: 'image', url: out, name: file.name || 'image' })
+        renderAttachments()
+        toast(fmt(t('imgAdded'), { n: countImages() }))
       })
-      renderAttachments()
-      toast(fmt(t('imgAdded'), { n: state.attachments.length }))
     }
     reader.readAsDataURL(file)
+  }
+
+  function addDocAttachment(file) {
+    if (file.size > DOC_MAX_BYTES) { toast(fmt(t('docTooBig'), { n: Math.round(DOC_MAX_BYTES / 1048576) })); return }
+    var reader = new FileReader()
+    reader.onload = function () {
+      var text = String(reader.result || '')
+      var truncated = text.length > DOC_TEXT_CAP
+      if (truncated) text = text.slice(0, DOC_TEXT_CAP)
+      state.attachments.push({ id: uid(), kind: 'doc', name: file.name || 'file', size: file.size, text: text, truncated: truncated })
+      renderAttachments()
+      toast(fmt(t('docAdded'), { n: state.attachments.length }))
+    }
+    reader.readAsText(file)
+  }
+
+  function isDocFile(file) {
+    var name = file.name || ''
+    if (DOC_EXT.test(name)) return true
+    var ty = file.type || ''
+    return ty.indexOf('text/') === 0 || ty === 'application/json' || ty === 'application/xml' || ty === 'application/javascript'
+  }
+
+  function addAttachment(file) {
+    if (!file) return
+    if (file.type && file.type.indexOf('image/') === 0) { addImageAttachment(file); return }
+    if (isDocFile(file)) { addDocAttachment(file); return }
+    toast(t('unsupportedFile'))
   }
 
   function removeAttachment(id) {
@@ -790,7 +1272,22 @@
     box.hidden = false
     for (var i = 0; i < state.attachments.length; i++) {
       (function (att) {
-        var wrap = makeThumb(att.url)
+        var wrap
+        if (att.kind === 'doc') {
+          wrap = document.createElement('div')
+          wrap.className = 'ai-att-doc'
+          wrap.title = att.name
+          var nm = document.createElement('span')
+          nm.className = 'nm'
+          nm.textContent = att.name
+          var sz = document.createElement('span')
+          sz.className = 'sz'
+          sz.textContent = fmtSize(att.size)
+          wrap.appendChild(nm)
+          wrap.appendChild(sz)
+        } else {
+          wrap = makeThumb(att.url)
+        }
         var rm = document.createElement('button')
         rm.type = 'button'
         rm.className = 'ai-att-rm'
@@ -824,7 +1321,8 @@
       if (gal) gal.parentNode.removeChild(gal)
       var caret = clone.querySelector('.ai-caret')
       if (caret) caret.parentNode.removeChild(caret)
-      var text = (clone.textContent || '').replace(/\s+$/, '')
+      // 渲染成 Markdown 后 textContent 会丢语法，优先取保存的原始文本
+      var text = (n._rawText != null ? n._rawText : (clone.textContent || '')).replace(/\s+$/, '')
       var imgs = bub.querySelectorAll('.ai-att').length
       out.push({ role: role, text: text, images: imgs })
     }
@@ -882,7 +1380,7 @@
     if (gal) gal.parentNode.removeChild(gal)
     var caret = clone.querySelector('.ai-caret')
     if (caret) caret.parentNode.removeChild(caret)
-    var text = (clone.textContent || '').replace(/\s+$/, '')
+    var text = (wrap._rawText != null ? wrap._rawText : (clone.textContent || '')).replace(/\s+$/, '')
     var imgs = bub.querySelectorAll('.ai-att').length
     var md = buildMarkdown([{ role: role, text: text, images: imgs }], true)
     copyText(md).then(function () { toast(t('copied')) }).catch(function () { toast(t('copied')) })
@@ -938,8 +1436,14 @@
     if (state.busy) return
 
     var snapshot = state.history.slice()
-    state.history.push({ role: 'user', content: content })
-    appendUserMsg(display, opts.attachments)
+    var userTs = Date.now()
+    state.history.push({ role: 'user', content: content, ts: userTs })
+    appendUserMsg(display, opts.attachments, userTs)
+    // 会话标题取首条用户展示文字（预设名或追问内容）
+    var sess = activeSession()
+    if (sess && (!sess.title || sess.title === t('newSession'))) {
+      sess.title = makeTitle(display || (Array.isArray(content) ? '' : content))
+    }
 
     // 替换目标锁定为发起时的作用范围（追问场景沿用会话首轮的范围）。
     // 若改用实时的选区，生成过程中用户一改选，diff 就会比对错位。
@@ -1001,9 +1505,13 @@
     }).then(function (text) {
       settleThink()
       setBusy(false)
-      state.history.push({ role: 'assistant', content: text })
-      if (msg.text) msg.text.textContent = text
-      if (msg.caret) msg.caret.style.display = 'none'
+      var model = state.model || (state.probeInfo && state.probeInfo.model) || ''
+      state.history.push({ role: 'assistant', content: text, ts: Date.now(), model: model })
+      // 流式结束：纯文本切换为 Markdown 渲染，挂元信息，落盘会话
+      if (msg.wrap) msg.wrap._rawText = text
+      renderAiMarkdown(msg, text)
+      appendMeta(msg.wrap, Date.now(), model)
+      syncSession()
 
       var retry = function () { if (state.busy) return; state.history = snapshot; runTurn(content, display, opts) }
       // 改写类（非问答）：只要锁定了替换目标就提供「应用到文档」入口
@@ -1019,7 +1527,8 @@
       if (code === 'ABORTED') {
         // 中止（手动取消 / 清空会话）时不回滚历史：手动取消应保留用户已发出的提问；
         // 清空会话在 clearChat 里已把 history 置空，这里若回滚快照会把它覆盖回去
-        if (msg.wrap && msg.wrap.parentNode && !msg.text.textContent) msg.wrap.parentNode.removeChild(msg.wrap)
+        if (msg.wrap && msg.wrap.parentNode && msg.text && !msg.text.textContent) msg.wrap.parentNode.removeChild(msg.wrap)
+        syncSession()
         return
       }
       state.history = snapshot
@@ -1031,6 +1540,7 @@
         msg.text.appendChild(em)
       }
       toast((err && err.message) || '请求失败')
+      syncSession()
     })
   }
 
@@ -1040,7 +1550,11 @@
     var scope = resolveScope()
     state.scopeKind = scope.kind
     state.sel = scope.sel
+    // 预设指令开启一条新会话（旧会话保留在会话列表里，不再被覆盖）
+    syncSession()
+    createSession()
     state.history = []
+    renderHistory()
     syncCtx()
     openPanel()
     // 改写预设不自动弹 diff 窗：回复完成后稳定显示「应用到文档…」按钮，由用户主动打开预览
@@ -1097,15 +1611,10 @@
     var box = $('aiMessages')
     if (box) {
       box.innerHTML = ''
-      var empty = document.createElement('div')
-      empty.className = 'ai-empty'
-      empty.id = 'aiEmpty'
-      empty.innerHTML =
-        '<div class="ai-mark"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5l1.9 5.1a3 3 0 0 0 1.8 1.8l5.1 1.9-5.1 1.9a3 3 0 0 0-1.8 1.8L12 20.1l-1.9-5.1a3 3 0 0 0-1.8-1.8L3.2 11.3l5.1-1.9a3 3 0 0 0 1.8-1.8z" fill="#fff"/></svg></div>' +
-        '<div id="aiEmptyText">' + t('empty') + '</div>'
-      box.appendChild(empty)
+      box.appendChild(makeEmpty())
     }
     syncCtx()
+    syncSession()
     toast(t('cleared'))
   }
 
@@ -1457,6 +1966,45 @@
     }
   }
 
+  /** 设置页「测试连接」：填了 Key 走直连最小请求；否则走当前活动通道（扩展）。 */
+  function testDirectConnection() {
+    var out = $('aiDirectTestResult')
+    var btn = $('aiDirectTest')
+    if (!out) return
+    out.hidden = false
+    out.className = 'ai-test-result'
+    out.textContent = t('testConnRunning')
+    if (btn) btn.disabled = true
+    var base = (($('aiDirectBase') || {}).value || '').trim().replace(/\/+$/, '')
+    var key = (($('aiDirectKey') || {}).value || '').trim()
+    var model = (($('aiDirectModel') || {}).value || '').trim()
+    var controller = new AbortController()
+    var timer = setTimeout(function () { controller.abort() }, 15000)
+    var finish = function (ok, msg) {
+      clearTimeout(timer)
+      if (btn) btn.disabled = false
+      out.className = 'ai-test-result ' + (ok ? 'ok' : 'fail')
+      out.textContent = ok ? fmt(t('testConnOk'), { model: model || '—' }) : fmt(t('testConnFail'), { msg: msg })
+    }
+    if (key && base) {
+      fetch(base + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({ model: model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1, stream: false }),
+        signal: controller.signal
+      }).then(function (r) {
+        if (!r.ok) return r.text().then(function (tx) { finish(false, 'HTTP ' + r.status + ' ' + String(tx).slice(0, 120)) })
+        return r.json().then(function () { finish(true, '') })
+      }).catch(function (e) { finish(false, (e && e.message) || 'network') })
+    } else if (global.KattyAI && global.KattyAI.chat) {
+      global.KattyAI.chat({ messages: [{ role: 'user', content: 'ping' }], model: model || undefined, signal: controller.signal })
+        .then(function () { finish(true, '') })
+        .catch(function (e) { finish(false, (e && e.message) || 'error') })
+    } else {
+      finish(false, t('channelNone'))
+    }
+  }
+
   function openSettings() {
     refreshChannel()
     fillDirectForm()
@@ -1498,6 +2046,13 @@
     set('aiCopyBtn', t('copyChat'), 'title')
     set('aiSettingsBtn', t('settings'), 'title')
     set('aiPanelCloseBtn', t('close'), 'title')
+    set('aiSessionBtn', t('sessions'), 'title')
+    set('aiSessionTitle', t('sessions'))
+    set('aiSessionNew', t('sessionNew'))
+    set('aiSessionSelectAllLabel', t('sessionSelectAll'))
+    set('aiSessionDeleteSel', t('sessionDeleteSel'))
+    set('aiSessionDone', t('sessionDone'))
+    set('aiDirectTest', t('testConn'))
     set('aiDiffDiscard', t('cancel'))
     set('aiDiffRetry', t('retry'))
     set('aiDiffAccept', t('accept'))
@@ -1521,6 +2076,7 @@
     // 设置弹层开着时切语言：来源提示与 Key 占位文案也要跟着换，
     // 否则会停在上一次 fillDirectForm 用的语言上
     fillDirectForm()
+    renderSessionList()
   }
 
   // ================================================================ 初始化
@@ -1656,7 +2212,7 @@
       composer.addEventListener('drop', function (e) {
         composer.classList.remove('drag')
         if (!e.dataTransfer || !e.dataTransfer.files) return
-        var has = Array.prototype.some.call(e.dataTransfer.files, function (f) { return f.type.indexOf('image/') === 0 })
+        var has = Array.prototype.some.call(e.dataTransfer.files, function (f) { return (f.type && f.type.indexOf('image/') === 0) || isDocFile(f) })
         if (!has) return
         e.preventDefault()
         for (var i = 0; i < e.dataTransfer.files.length; i++) addAttachment(e.dataTransfer.files[i])
@@ -1744,6 +2300,7 @@
       var setg = $('aiSettingsOverlay')
       if (diff && !diff.hidden) { if (global.AiDiff) global.AiDiff.close(); return }
       if (setg && !setg.hidden) { closeModal('aiSettingsOverlay'); return }
+      if (sessionPopOpen) { closeSessionPop(); return }
       if (promptPopOpen) { closePromptPop(); return }
       if (!fb.hidden) hideFloatBar()
     })
@@ -1755,6 +2312,68 @@
       applyAiLang()
       return r
     }
+
+    // ---- 会话管理 ----
+    var sessBtn = $('aiSessionBtn')
+    if (sessBtn) sessBtn.addEventListener('click', function () {
+      if (sessionPopOpen) closeSessionPop()
+      else openSessionPop()
+    })
+    var sessNew = $('aiSessionNew')
+    if (sessNew) sessNew.addEventListener('click', function () {
+      if (state.busy) { if (state.controller) state.controller.abort(); setBusy(false) }
+      syncSession()
+      createSession()
+      state.history = []
+      resetScope()
+      clearAttachments()
+      renderHistory()
+      syncCtx()
+      scheduleSessionSave()
+      renderSessionList()
+    })
+    var sessManage = $('aiSessionManage')
+    if (sessManage) sessManage.addEventListener('click', function () {
+      state.sessionManage = !state.sessionManage
+      state.sessionSelected = {}
+      renderSessionList()
+    })
+    var sessDone = $('aiSessionDone')
+    if (sessDone) sessDone.addEventListener('click', function () {
+      state.sessionManage = false
+      state.sessionSelected = {}
+      renderSessionList()
+    })
+    var sessAll = $('aiSessionSelectAll')
+    if (sessAll) sessAll.addEventListener('change', function () {
+      state.sessionSelected = {}
+      if (sessAll.checked) state.sessions.forEach(function (s) { state.sessionSelected[s.id] = true })
+      renderSessionList()
+    })
+    var sessDelSel = $('aiSessionDeleteSel')
+    if (sessDelSel) sessDelSel.addEventListener('click', bulkDeleteSessions)
+    document.addEventListener('mousedown', function (e) {
+      if (!sessionPopOpen) return
+      var pop = $('aiSessionPop')
+      if (pop && pop.contains(e.target)) return
+      if (sessBtn && sessBtn.contains(e.target)) return
+      closeSessionPop()
+    })
+    var directTest = $('aiDirectTest')
+    if (directTest) directTest.addEventListener('click', testDirectConnection)
+
+    // ---- 会话存档恢复 + 关页/切后台落盘 ----
+    var stored = loadSessions()
+    state.sessions = Array.isArray(stored.list) ? stored.list : []
+    state.activeSessionId = stored.activeId
+    if (!state.sessions.length) createSession()
+    if (!activeSession()) state.activeSessionId = state.sessions[0].id
+    state.history = deserializeHistory(activeSession().history)
+    renderHistory()
+    global.addEventListener('beforeunload', saveSessions)
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') saveSessions()
+    })
 
     renderChips()
     applyAiLang()
