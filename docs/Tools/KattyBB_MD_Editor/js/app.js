@@ -3041,6 +3041,10 @@ function initTocDrag() {
   var sx = 0, sy = 0, ox = 0, oy = 0;
   btn.addEventListener('pointerdown', function (e) {
     if (e.button !== undefined && e.button !== 0) return;
+    // 面板内的按下属于「点目录项」，不是拖拽按钮：若在这里 setPointerCapture，
+    // 部分浏览器会把后续 click 派发给按钮而不是链接，轻微移动还会置 suppress
+    // 吞掉 click，表现为目录项完全点不动。拖拽只从按钮图标本身开始。
+    if (e.target.closest && e.target.closest('#tocFloatPanel')) return;
     var r = btn.getBoundingClientRect();
     dragging = true; moved = false;
     sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
