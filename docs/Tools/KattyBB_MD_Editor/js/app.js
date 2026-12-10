@@ -1464,6 +1464,76 @@ function generateTOC(fullText) {
   return tocHtml;
 }
 
+// marked 的 heading renderer 只按标题文本生成 id，重名标题会得到完全相同的 id：
+// 导出 HTML 的悬浮目录、正文里的 [TOC] 锚点因此全部跳到第一个同名标题。渲染完成后
+// 按出现顺序给重名标题追加 -1/-2（并避开页面上已有的 id），同时把 [TOC] 生成的链接
+// 改写到唯一 id。映射表供悬浮目录与跳转函数复用。
+var _headingIdMap = Object.create(null);
+var HEADING_ID_SELECTOR = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
+
+function uniqueHeadingId(base, used) {
+  var n = 1;
+  var candidate = base + '-' + n;
+  while (used[candidate]) {
+    n++;
+    candidate = base + '-' + n;
+  }
+  return candidate;
+}
+
+function normalizeHeadingIds(root) {
+  _headingIdMap = Object.create(null);
+  if (!root) return _headingIdMap;
+
+  var used = Object.create(null);
+  var allIds = root.querySelectorAll('[id]');
+  for (var i = 0; i < allIds.length; i++) {
+    var el = allIds[i];
+    // 标题自身的 id 会重新分配；这里只记录非标题元素占用的 id，防止后缀撞车
+    if (el.id && !el.matches(HEADING_ID_SELECTOR)) used[el.id] = true;
+  }
+
+  var heads = root.querySelectorAll(HEADING_ID_SELECTOR);
+  for (var j = 0; j < heads.length; j++) {
+    var h = heads[j];
+    var base = h.id;
+    if (!base) continue;
+    var ids = _headingIdMap[base] || (_headingIdMap[base] = []);
+    if (ids.length === 0 && !used[base]) {
+      h.id = base;
+    } else {
+      h.id = uniqueHeadingId(base, used);
+    }
+    used[h.id] = true;
+    ids.push(h.id);
+  }
+
+  // [TOC] 按源码标题顺序生成，href 仍是原始 slug；在每个目录块内按出现顺序
+  // 改写到唯一 id，保证第二个「Thinking」跳到第二个标题。
+  var tocs = root.querySelectorAll('.toc');
+  for (var t = 0; t < tocs.length; t++) {
+    var cursors = Object.create(null);
+    var links = tocs[t].querySelectorAll('a[href^="#"]');
+    for (var k = 0; k < links.length; k++) {
+      var a = links[k];
+      var anchor = (a.getAttribute('href') || '').substring(1);
+      var mapped = _headingIdMap[anchor];
+      if (!mapped) continue;
+      var pos = cursors[anchor] || 0;
+      if (pos < mapped.length) a.setAttribute('href', '#' + mapped[pos]);
+      cursors[anchor] = pos + 1;
+    }
+  }
+  return _headingIdMap;
+}
+
+// 去重后标题 id 可能是 slug 或 slug-N；判断某个 id 是否属于同一 slug 的某次出现
+function isHeadingIdForSlug(id, slug) {
+  if (id === slug) return true;
+  var ids = _headingIdMap[slug];
+  return !!(ids && ids.indexOf(id) !== -1);
+}
+
 function processAlerts(text) {
   var alertTypes = ['note', 'tip', 'warning', 'caution', 'important'];
   var alertIcons = {
@@ -2558,6 +2628,8 @@ function updatePreview() {
   setPreviewHtml(sanitizeMdHtml(marked.parse(processed, { renderer: renderer })));
   renderFootnotesInPreview();
   renderKaTeX();
+  // 必须在 TOC / 锚点修正之前完成：重名标题改成唯一 id 后，目录与跳转才有一一对应关系
+  normalizeHeadingIds(preview);
   updateTocFloat();
   // 修正内部锚点链接（容错匹配标题 id），并绑定一次性点击平滑滚动
   fixInternalAnchors(preview);
@@ -2694,9 +2766,13 @@ function updateTocFloat() {
     slugSeen[slug] = occ + 1;
     var inner = neutralizeTocLinks(renderTocTitle(title));
     var linkTitle = textFromHtml(inner).replace(/"/g, '&quot;');
+    // href 用去重后的真实 id（与导出 HTML / 正文 [TOC] 一致）；onclick 仍带
+    // slug + occ + index，保证即使目录与渲染标题不完全对齐也能定位到源码行。
+    var mappedIds = _headingIdMap[slug];
+    var linkId = (mappedIds && mappedIds[occ]) || slug;
     // index 是目录项在文档标题里的序号，与 getEditorHeadings() 一一对应，
     // 是源码侧定位最可靠的一条路径（文本/ID 匹配都可能因渲染差异失配）
-    tocHtml += '<li class="toc-level-' + level + '"><a href="#' + slug + '" title="' + linkTitle + '" onclick="scrollToHeading(\'' + slug + '\', ' + occ + ', ' + index + '); return false;">' + inner + '</a></li>';
+    tocHtml += '<li class="toc-level-' + level + '"><a href="#' + linkId + '" title="' + linkTitle + '" onclick="scrollToHeading(\'' + slug + '\', ' + occ + ', ' + index + '); return false;">' + inner + '</a></li>';
   });
   tocHtml += '</ul>';
 
@@ -2727,7 +2803,7 @@ function findHeadingBySlug(slug, occ) {
   var want = occ || 0;
   var seen = 0;
   for (var i = 0; i < list.length; i++) {
-    if (list[i].id === slug) {
+    if (isHeadingIdForSlug(list[i].id, slug)) {
       if (seen === want) return list[i];
       seen++;
     }
@@ -2841,7 +2917,7 @@ function editorTargetForHeading(slug, occ, tocIndex) {
     var pHeadings = getPreviewHeadings();
     var n = 0;
     for (var j = 0; j < pHeadings.length; j++) {
-      if (pHeadings[j].id === slug) {
+      if (isHeadingIdForSlug(pHeadings[j].id, slug)) {
         if (n === want) { idx = j; break; }
         n++;
       }

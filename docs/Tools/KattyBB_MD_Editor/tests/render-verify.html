@@ -35,6 +35,7 @@
 <script>
 var TEST_MD = [
   '# H1 标题', '## H2 标题', '### H3 标题', '#### H4', '##### H5', '###### H6', '',
+  '## 重名标题', '', '## 重名标题', '',
   '[TOC]', '',
   '**加粗** *斜体* ~~删除~~ ==高亮== <kbd>Ctrl</kbd> `行内代码`', '',
   '[链接](https://example.com) ![图片alt](https://example.com/a.png)', '',
@@ -76,6 +77,30 @@ function run() {
 
   add('六级标题 + id', function(){ var h = P().querySelectorAll('h1,h2,h3,h4,h5,h6'); return h.length >= 6 && P().querySelector('h1').id; });
   add('目录 TOC 生成', function(){ var t = P().querySelector('.toc'); return t && t.querySelectorAll('a').length >= 6; });
+  add('重名标题 id 唯一', function(){
+    var hs = P().querySelectorAll('h1,h2,h3,h4,h5,h6');
+    var ids = {}, dup = P().querySelectorAll('h2[id="重名标题"], h2[id="重名标题-1"]');
+    for (var i = 0; i < hs.length; i++) { if (!hs[i].id || ids[hs[i].id]) return false; ids[hs[i].id] = true; }
+    return dup.length === 2;
+  });
+  add('正文 [TOC] 重名链接指向唯一 id', function(){
+    var as = P().querySelectorAll('.toc a[href^="#重名标题"]');
+    return as.length === 2 && as[0].getAttribute('href') === '#重名标题' && as[1].getAttribute('href') === '#重名标题-1';
+  });
+  add('悬浮目录重名链接指向唯一 id', function(){
+    var as = win.document.querySelectorAll('.toc-float-content a[href^="#重名标题"]');
+    return as.length === 2 && as[0].getAttribute('href') !== as[1].getAttribute('href');
+  });
+  add('导出目录重名链接指向唯一 id', function(){
+    var tmp = win.document.createElement('div');
+    tmp.innerHTML = win.buildExportTocList(P().innerHTML);
+    var as = tmp.querySelectorAll('a[href^="#重名标题"]');
+    return as.length === 2 && as[0].getAttribute('href') !== as[1].getAttribute('href');
+  });
+  add('重名跳转定位到第二次出现', function(){
+    var hs = P().querySelectorAll('h2[id^="重名标题"]');
+    return hs.length === 2 && win.findHeadingBySlug('重名标题', 1) === hs[1];
+  });
   add('加粗/斜体/删除', function(){ return P().querySelector('strong') && P().querySelector('em') && P().querySelector('del,s'); });
   add('高亮 mark', function(){ return !!P().querySelector('mark'); });
   add('kbd', function(){ return !!P().querySelector('kbd'); });
