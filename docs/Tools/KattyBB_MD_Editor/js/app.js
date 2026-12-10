@@ -3143,6 +3143,9 @@ function initAnchorClick() {
 // 悬浮目录按钮点击事件
 document.getElementById('tocFloatBtn').addEventListener('click', function(e) {
   e.stopPropagation();
+  // 目录项自身的 onclick 会跳转并收起面板；这里若再 toggle 会立刻把面板重新打开，
+  // 点当前高亮项时页面不动、面板不关，看起来就像点击完全没反应。
+  if (e.target.closest && e.target.closest('#tocFloatPanel')) return;
   toggleTocFloat();
 });
 
@@ -7578,8 +7581,8 @@ resetUndo();
 
 // ===== 关于弹窗（v1.14.0）=====
 // 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.16.2';
-var APP_RELEASE_DATE = '2026-11-30';
+var APP_VERSION = '1.16.3';
+var APP_RELEASE_DATE = '2026-12-10';
 
 function openAboutModal() {
   var overlay = document.getElementById('aboutOverlay');

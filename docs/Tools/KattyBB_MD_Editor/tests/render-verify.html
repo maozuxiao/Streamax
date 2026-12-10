@@ -101,6 +101,14 @@ function run() {
     var hs = P().querySelectorAll('h2[id^="重名标题"]');
     return hs.length === 2 && win.findHeadingBySlug('重名标题', 1) === hs[1];
   });
+  add('悬浮目录点击后自动收起', function(){
+    var btn = win.document.getElementById('tocFloatBtn');
+    var a = win.document.querySelector('#tocFloatContent a');
+    if (!a) return false;
+    btn.classList.add('open');
+    a.click();
+    return !btn.classList.contains('open');
+  });
   add('加粗/斜体/删除', function(){ return P().querySelector('strong') && P().querySelector('em') && P().querySelector('del,s'); });
   add('高亮 mark', function(){ return !!P().querySelector('mark'); });
   add('kbd', function(){ return !!P().querySelector('kbd'); });
