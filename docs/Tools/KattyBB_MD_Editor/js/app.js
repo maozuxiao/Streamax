@@ -10,8 +10,8 @@ var toastEl = document.getElementById('toast');
 var themeLink = document.getElementById('theme-link');
 
 // 版本号单一来源：放在脚本最前面，确保任何后续初始化异常都不会让关于弹窗显示 vundefined
-var APP_VERSION = '1.16.5';
-var APP_RELEASE_DATE = '2026-12-10';
+var APP_VERSION = '1.16.6';
+var APP_RELEASE_DATE = '2026-12-11';
 
 // ===== localStorage 安全访问 =====
 // 隐私模式 / 禁用 Cookie / 配额满时 localStorage 会抛异常；顶层读取若无保护
@@ -1981,10 +1981,12 @@ function _captureActiveTab() {
   tab.previewScroll = previewPanel.scrollTop;
 }
 
-// 工具栏与标签栏共用同一个显示名解析，兼容历史标签只有 openedName 的情况
+// 工具栏与标签栏共用同一个显示名解析，兼容历史标签只有 openedName 的情况。
+// 不能再回退到 window._openedFileName：那是全局“当前导出名”，会让空白标签
+// 显示成上一次打开的文件名，点开后又变回“未命名”。
 function tabDisplayName(tab) {
   if (!tab) return t('unnamed');
-  return tab.name || tab.openedName || window._openedFileName || t('unnamed');
+  return tab.name || tab.openedName || t('unnamed');
 }
 
 /** 把标签状态换入编辑器。视图模式仅在启动完成后处理（_viewMode 声明在后方） */
@@ -2148,8 +2150,18 @@ function closeTab(id) {
   persistTabs(true);
 }
 
+// 当前标签若仍是「未命名 + 空白 + 无历史」的初始态，直接填入内容，
+// 不再新建一个标签（用户拖入第一个文件时不应出现两个 tab）。
+function isPristineTab(tab) {
+  if (!tab || tab.remoteUrl || tab.ro || tab.ephemeral) return false;
+  if (tab.name || tab.openedName || (tab.content && tab.content.trim())) return false;
+  if (tab.undo && tab.undo.length > 1) return false;
+  if (tab.redo && tab.redo.length) return false;
+  return true;
+}
+
 /**
- * 以新标签打开文档。远程文档按 URL 复用已有标签（刷新内容），本地文件总是新标签。
+ * 打开文档：远程按 URL 复用已有标签；否则优先填用空白初始标签，再考虑新建。
  */
 function openFileAsTab(content, fileName, remoteUrl, ro) {
   if (remoteUrl) {
@@ -2178,6 +2190,28 @@ function openFileAsTab(content, fileName, remoteUrl, ro) {
       return exist;
     }
   }
+
+  var active = _activeTab();
+  if (isPristineTab(active)) {
+    active.content = content;
+    active.name = fileName || '';
+    active.openedName = (fileName || '').replace(/\.(md|markdown|txt|text)$/i, '');
+    active.remoteUrl = remoteUrl || '';
+    active.ro = !!ro;
+    active.ephemeral = !!ro;
+    active.undo = null;
+    active.redo = null;
+    active.editorScroll = 0;
+    active.previewScroll = 0;
+    if (!ro) _lastPersistedActiveId = active.id;
+    _restoreTab(active);
+    updatePreviewNow();
+    updateStatus();
+    renderTabBar();
+    persistTabs(true);
+    return active;
+  }
+
   return createTab({
     content: content,
     name: fileName,

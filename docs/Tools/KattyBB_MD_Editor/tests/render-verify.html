@@ -178,7 +178,7 @@ function run() {
     win.openAboutModal();
     var v = win.document.getElementById('aboutVersion').textContent;
     win.closeAboutModal();
-    return v === 'v1.16.5';
+    return v === 'v1.16.6';
   });
   add('重复提交同一链接只加载一次', function(){
     var calls = 0;
@@ -204,6 +204,17 @@ function run() {
     win.FileReader = origReader;
     win.openFileAsTab = origOpen;
     return calls === 1;
+  });
+  add('空白标签不继承全局文件名', function(){
+    var saved = win._openedFileName;
+    win._openedFileName = '上一次打开的文件.md';
+    var label = win.tabDisplayName({ name: '', openedName: '' });
+    win._openedFileName = saved;
+    return label === win.t('unnamed');
+  });
+  add('打开文件复用空白初始标签', function(){
+    var pristine = { name: '', openedName: '', content: '', undo: [], redo: [] };
+    return win.isPristineTab(pristine) === true && win.isPristineTab({ name: 'x.md', openedName: 'x', content: '' }) === false;
   });
 
   var deadline = Date.now() + 12000;
