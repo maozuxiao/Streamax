@@ -143,6 +143,38 @@ function run() {
   add('XSS: 无 javascript: 链接', function(){ var bad = P().querySelectorAll('a[href]'); for (var i=0;i<bad.length;i++){ if (/^javascript:/i.test(bad[i].getAttribute('href'))) return false; } return true; });
   add('XSS: svg onload 被剥离', function(){ return !P().querySelector('svg[onload], [onload]'); });
 
+  add('全局拖放显示遮罩', function(){
+    if (!win.DataTransfer || !win.DragEvent) return false;
+    var dt = new win.DataTransfer();
+    dt.items.add(new win.File(['x'], 'a.md'));
+    win.document.body.dispatchEvent(new win.DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    var ov = win.document.getElementById('globalDropOverlay');
+    var ok = !!ov && ov.classList.contains('show');
+    win.document.body.dispatchEvent(new win.DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    return ok;
+  });
+  add('打开链接弹窗可用', function(){
+    win.openUrlModal();
+    var m = win.document.getElementById('urlModal');
+    var ok = !!m && m.classList.contains('show') && !!win.document.getElementById('openUrlInput');
+    win.closeUrlModal();
+    return ok;
+  });
+  add('非法链接提示', function(){
+    var i = win.document.getElementById('openUrlInput');
+    i.value = 'not a url';
+    win.submitOpenUrl();
+    var txt = win.document.getElementById('toast').textContent || '';
+    return /无效|Invalid/.test(txt);
+  });
+  // 放在最后：会切换活动标签，不影响前面基于 TEST_MD 的断言
+  add('标签名与工具栏文件名一致', function(){
+    win.openFileAsTab('# 命名测试\n', '命名测试.md');
+    var names = win.document.querySelectorAll('#tabList .tab-name');
+    var last = names[names.length - 1];
+    return !!last && last.textContent === '命名测试.md' && win.document.getElementById('fileName').textContent === '命名测试.md';
+  });
+
   var deadline = Date.now() + 12000;
   function evaluate() {
     var rows = [];

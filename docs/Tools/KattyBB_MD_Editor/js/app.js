@@ -22,17 +22,80 @@ function storeRemove(key) {
   try { localStorage.removeItem(key); } catch (e) {}
 }
 
+// ===== 全局文件拖放（早期注册，避免后续初始化异常导致拖放失效）=====
+function isOpenableFile(file) {
+  return !!file && /\.(md|markdown|txt|text)$/i.test(file.name || '');
+}
+
+// dragover 阶段某些浏览器拿不到 File.name，只判断“是否有文件”，避免浏览器接管默认行为
+function hasFileDrag(dt) {
+  if (!dt) return false;
+  if (dt.items && dt.items.length) {
+    return Array.prototype.some.call(dt.items, function(it) { return it.kind === 'file'; });
+  }
+  return !!(dt.files && dt.files.length);
+}
+
+function setGlobalDropOverlay(show) {
+  var ov = document.getElementById('globalDropOverlay');
+  if (ov) ov.classList.toggle('show', !!show);
+}
+
+function initGlobalFileDrop() {
+  var depth = 0;
+  function isAiComposer(target) {
+    return !!(target && target.closest && target.closest('.ai-composer'));
+  }
+  function accept(e) {
+    if (isAiComposer(e.target) || !hasFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (e.type === 'dragenter') depth++;
+    setGlobalDropOverlay(true);
+  }
+  window.addEventListener('dragenter', accept, true);
+  window.addEventListener('dragover', accept, true);
+  window.addEventListener('dragleave', function(e) {
+    if (isAiComposer(e.target) || !hasFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) setGlobalDropOverlay(false);
+  }, true);
+  window.addEventListener('drop', function(e) {
+    if (isAiComposer(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    depth = 0;
+    setGlobalDropOverlay(false);
+    var files = Array.prototype.filter.call((e.dataTransfer && e.dataTransfer.files) || [], isOpenableFile);
+    if (files.length) {
+      files.forEach(loadDroppedFile);
+    } else {
+      showToast(t('dropFileHint'));
+    }
+  }, true);
+  window.addEventListener('dragend', function() {
+    depth = 0;
+    setGlobalDropOverlay(false);
+  }, true);
+}
+initGlobalFileDrop();
+
 // ===== 国际化 (i18n) =====
 var i18n = {
   zh: {
     // 按钮标题 / tooltip
     openFile: '打开本地 .md 文件',
+    openUrl: '打开网页链接（转换为 Markdown）',
     exportHTML: '导出为 HTML 文件',
     printPDF: '打印 / 导出 PDF',
     exportWord: '导出为 Word 文件',
     saveMD: '保存为 .md 文件',
     // 按钮文本
     openFileBtn: '打开文件',
+    openUrlBtn: '打开链接',
     exportHTMLBtn: '导出 HTML',
     printPDFBtn: '打印 / PDF',
     exportWordBtn: '导出 Word',
@@ -125,6 +188,13 @@ var i18n = {
     wordExported: 'Word 文件已导出',
     mdSaved: '.md 文件已保存',
     dropFileHint: '请拖入 .md 或 .txt 文件',
+    dropOverlayHint: '松开即可打开 Markdown 文件',
+    openUrlTitle: '打开链接',
+    openUrlPlaceholder: '粘贴 http(s) 链接，例如 GitHub .md 或任意网页',
+    openUrlHint: '普通网页将通过第三方服务转换为 Markdown，URL 会发送给该服务。',
+    openUrlInvalid: '链接无效或不被支持（仅 http/https）',
+    openUrlReaderFailed: '网页转换失败，请检查链接或稍后重试',
+    openUrlSubmit: '打开',
     autoSaved: '内容已自动保存到本地',
     printPopupBlocked: '打印窗口被浏览器拦截，请允许弹窗后重试',
     // 关于弹窗 / 空文档占位
@@ -134,7 +204,7 @@ var i18n = {
     aboutNotesTitle: '本次更新',
     aboutChangelog: '查看完整更新日志',
     aboutGotIt: '知道了',
-    aboutEmptyHint: '空白文档 · 在左侧开始书写，或打开一个 .md 文件',
+    aboutEmptyHint: '空白文档 · 拖放 .md 到页面任意位置，或点击「打开文件」',
     aboutFeatureThemes: '{n} 套主题',
     aboutFeatureAI: 'AI 辅助写作',
     aboutFeatureExport: 'HTML / PDF / Word 导出',
@@ -233,11 +303,13 @@ var i18n = {
   },
   en: {
     openFile: 'Open local .md file',
+    openUrl: 'Open a web link (convert to Markdown)',
     exportHTML: 'Export as HTML',
     printPDF: 'Print / Export PDF',
     exportWord: 'Export as Word',
     saveMD: 'Save as .md file',
     openFileBtn: 'Open File',
+    openUrlBtn: 'Open Link',
     exportHTMLBtn: 'Export HTML',
     printPDFBtn: 'Print / PDF',
     exportWordBtn: 'Export Word',
@@ -327,6 +399,13 @@ var i18n = {
     wordExported: 'Word file exported',
     mdSaved: '.md file saved',
     dropFileHint: 'Please drop a .md or .txt file',
+    dropOverlayHint: 'Drop to open a Markdown file',
+    openUrlTitle: 'Open link',
+    openUrlPlaceholder: 'Paste an http(s) URL, e.g. GitHub .md or any web page',
+    openUrlHint: 'Web pages are converted to Markdown by a third-party service; the URL will be sent to it.',
+    openUrlInvalid: 'Invalid or unsupported URL (http/https only)',
+    openUrlReaderFailed: 'Web page conversion failed. Check the URL or try again later.',
+    openUrlSubmit: 'Open',
     autoSaved: 'Content auto-saved locally',
     printPopupBlocked: 'Print window was blocked. Please allow pop-ups and retry.',
     // About dialog / empty preview hint
@@ -336,7 +415,7 @@ var i18n = {
     aboutNotesTitle: "What's new",
     aboutChangelog: 'Full changelog',
     aboutGotIt: 'Got it',
-    aboutEmptyHint: 'Blank page · start writing on the left, or open a .md file',
+    aboutEmptyHint: 'Blank page · drop a .md anywhere, or click "Open File"',
     aboutFeatureThemes: '{n} themes',
     aboutFeatureAI: 'AI writing',
     aboutFeatureExport: 'HTML / PDF / Word export',
@@ -503,6 +582,12 @@ function applyLang() {
   // 更新主要按钮文本
   var openFileLabel = document.getElementById('openFileLabel');
   if (openFileLabel) openFileLabel.textContent = t('openFileBtn');
+  var openUrlBtn = document.getElementById('openUrlBtn');
+  if (openUrlBtn) {
+    openUrlBtn.title = t('openUrl');
+    var openUrlLabel = document.getElementById('openUrlLabel');
+    if (openUrlLabel) openUrlLabel.textContent = t('openUrlBtn');
+  }
   var exportHTMLLabel = document.getElementById('exportHTMLLabel');
   if (exportHTMLLabel) exportHTMLLabel.textContent = t('exportHTMLBtn');
   var printPDFLabel = document.getElementById('printPDFLabel');
@@ -544,6 +629,8 @@ function applyLang() {
   var aboutBtn = document.getElementById('aboutBtn');
   if (aboutBtn) aboutBtn.title = t('aboutTitle');
   if (preview) preview.setAttribute('data-empty-hint', t('aboutEmptyHint'));
+  var dropOverlayText = document.getElementById('globalDropOverlayText');
+  if (dropOverlayText) dropOverlayText.textContent = t('dropOverlayHint');
   // 多标签栏文案
   var tabNewBtn = document.getElementById('tabNewBtn');
   if (tabNewBtn) tabNewBtn.title = t('newTab');
@@ -1890,13 +1977,19 @@ function _captureActiveTab() {
   tab.previewScroll = previewPanel.scrollTop;
 }
 
+// 工具栏与标签栏共用同一个显示名解析，兼容历史标签只有 openedName 的情况
+function tabDisplayName(tab) {
+  if (!tab) return t('unnamed');
+  return tab.name || tab.openedName || window._openedFileName || t('unnamed');
+}
+
 /** 把标签状态换入编辑器。视图模式仅在启动完成后处理（_viewMode 声明在后方） */
 function _restoreTab(tab) {
   editor.value = tab.content;
   editor.readOnly = !!tab.ro;
-  var displayName = tab.name || t('unnamed');
+  var displayName = tabDisplayName(tab);
   fileNameEl.textContent = tab.ro ? displayName + ' · ' + t('readOnly') : displayName;
-  window._openedFileName = tab.openedName || '';
+  window._openedFileName = tab.openedName || (tab.name || '').replace(/\.(md|markdown|txt|text)$/i, '');
   if (tab.remoteUrl) {
     try {
       var b = remoteBaseOf(new URL(tab.remoteUrl, location.href));
@@ -1925,7 +2018,7 @@ function renderTabBar() {
   _tabs.forEach(function(tb) {
     var item = document.createElement('div');
     item.className = 'tab-item' + (tb.id === _activeTabId ? ' active' : '');
-    item.title = (tb.name || t('unnamed')) + (tb.ro ? ' · ' + t('readOnly') : '');
+    item.title = tabDisplayName(tb) + (tb.ro ? ' · ' + t('readOnly') : '');
     item.onclick = function() { switchTab(tb.id); };
     item.onauxclick = function(e) { if (e.button === 1) { e.preventDefault(); closeTab(tb.id); } };
     var icon = document.createElement('span');
@@ -1933,7 +2026,7 @@ function renderTabBar() {
     icon.innerHTML = tb.ro ? TAB_ICON_LOCK : (tb.remoteUrl ? TAB_ICON_LINK : TAB_ICON_DOC);
     var name = document.createElement('span');
     name.className = 'tab-name';
-    name.textContent = tb.name || t('unnamed');
+    name.textContent = tabDisplayName(tb);
     var close = document.createElement('button');
     close.className = 'tab-close';
     close.type = 'button';
@@ -2065,6 +2158,7 @@ function openFileAsTab(content, fileName, remoteUrl, ro) {
       exist.ro = !!ro;
       exist.ephemeral = !!ro;
       exist.name = fileName;
+      exist.openedName = (fileName || '').replace(/\.(md|markdown|txt|text)$/i, '');
       // 远程内容刷新属于外部替换：撤销基准重置为新内容
       exist.undo = null;
       exist.redo = null;
@@ -5320,8 +5414,13 @@ function loadDroppedFile(file) {
   var reader = new FileReader();
   reader.onload = function(event) {
     // 多标签：打开为新标签而非覆盖当前文档
-    openFileAsTab(event.target.result, file.name);
-    showToast(t('fileOpened') + ': ' + file.name);
+    try {
+      openFileAsTab(event.target.result, file.name);
+      showToast(t('fileOpened') + ': ' + file.name);
+    } catch (err) {
+      console.error('[KattyBB] 打开拖入文件失败：', err);
+      showToast(t('fileReadError'));
+    }
   };
   reader.onerror = function() {
     showToast(t('fileReadError'));
@@ -5524,11 +5623,14 @@ function sanitizeMdHtml(html) {
  * 载入远程 Markdown。收尾动作与 loadDroppedFile 完全一致（含 resetUndo），
  * 差异只在内容来源、落盘策略与设置 _remoteBase。
  */
-function loadRemoteMarkdown(url, name, readOnly) {
+function loadRemoteMarkdown(url, name, readOnly, fetchUrl, baseUrl, failKey) {
+  // fetchUrl/baseUrl 用于「网页转 Markdown」：从第三方 Reader 取文本，但相对资源仍按原始 URL 解析。
+  var urlToFetch = fetchUrl || url;
+  var urlForBase = baseUrl || url;
   // 超时 + 体积上限：避免无响应挂起与超大文档撑爆 localStorage
   var controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
   var timer = controller ? setTimeout(function() { controller.abort(); }, 15000) : null;
-  fetch(url, { credentials: 'omit', signal: controller ? controller.signal : undefined })
+  fetch(urlToFetch, { credentials: 'omit', signal: controller ? controller.signal : undefined })
     .then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status)
       return res.text()
@@ -5537,12 +5639,12 @@ function loadRemoteMarkdown(url, name, readOnly) {
       if (timer) clearTimeout(timer);
       if (text.length > 5 * 1024 * 1024) { showToast(t('remoteTooLarge')); return; }
       // 多标签：远程文档按 URL 复用/新开标签，不再覆盖本地草稿
-      openFileAsTab(text, name, url, readOnly)
+      openFileAsTab(text, name, urlForBase, readOnly)
       showToast(t('remoteLoaded') + ': ' + name)
     })
     .catch(function (err) {
       if (timer) clearTimeout(timer);
-      showToast(err && err.name === 'AbortError' ? t('remoteTimeout') : t('remoteFailed'))
+      showToast(err && err.name === 'AbortError' ? t('remoteTimeout') : t(failKey || 'remoteFailed'))
     })
 }
 
@@ -5620,71 +5722,8 @@ function isRemoteMdUrl(absUrl) {
   }
 })()
 
-// 编辑器面板拖放
-editor.addEventListener('dragover', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-});
-
-editor.addEventListener('dragleave', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-});
-
-editor.addEventListener('drop', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-
-  var files = Array.from(e.dataTransfer.files || []).filter(function(f) {
-    return /\.(md|markdown|txt)$/i.test(f.name);
-  });
-  if (files.length) {
-    files.forEach(loadDroppedFile);
-  } else {
-    showToast(t('dropFileHint'));
-  }
-});
-
-// 预览面板拖放（支持仅预览模式）
-var _previewDragCounter = 0;
-previewPanel.addEventListener('dragenter', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  _previewDragCounter++;
-  previewPanel.classList.add('drag-over');
-});
-
-previewPanel.addEventListener('dragleave', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  _previewDragCounter--;
-  if (_previewDragCounter <= 0) {
-    _previewDragCounter = 0;
-    previewPanel.classList.remove('drag-over');
-  }
-});
-
-previewPanel.addEventListener('dragover', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  e.dataTransfer.dropEffect = 'copy';
-});
-
-previewPanel.addEventListener('drop', function(e) {
-  e.preventDefault();
-  e.stopPropagation();
-  _previewDragCounter = 0;
-  previewPanel.classList.remove('drag-over');
-
-  var files = Array.from(e.dataTransfer.files || []).filter(function(f) {
-    return /\.(md|markdown|txt)$/i.test(f.name);
-  });
-  if (files.length) {
-    files.forEach(loadDroppedFile);
-  } else {
-    showToast(t('dropFileHint'));
-  }
-});
+// 拖放已统一由 initGlobalFileDrop() 在 window 捕获阶段处理；此处不再重复绑定
+// editor / previewPanel，避免同一文件被打开两次或局部 stopPropagation 造成遗漏。
 
 // ===== 笔记功能 =====
 var _noteVisible = true;
@@ -7585,7 +7624,7 @@ resetUndo();
 
 // ===== 关于弹窗（v1.14.0）=====
 // 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.16.3';
+var APP_VERSION = '1.16.4';
 var APP_RELEASE_DATE = '2026-12-10';
 
 function openAboutModal() {
@@ -7636,8 +7675,72 @@ function openFullChangelog() {
   window.open(location.pathname + '?file=' + encodeURIComponent('Release_Note.md') + '&ro=1', '_blank');
 }
 
+// ===== 打开链接（GitHub .md / 普通网页转 Markdown）=====
+function openUrlModal() {
+  var modal = document.getElementById('urlModal');
+  if (!modal) return;
+  modal.classList.add('show');
+  var input = document.getElementById('openUrlInput');
+  if (input) {
+    input.value = '';
+    input.placeholder = t('openUrlPlaceholder');
+    input.onkeydown = function(e) {
+      if (e.key === 'Enter') { e.preventDefault(); submitOpenUrl(); }
+    };
+    setTimeout(function() { input.focus(); }, 0);
+  }
+  var title = document.getElementById('openUrlModalTitle');
+  if (title) title.textContent = t('openUrlTitle');
+  var hint = document.getElementById('openUrlHint');
+  if (hint) hint.textContent = t('openUrlHint');
+  var submit = document.getElementById('openUrlSubmit');
+  if (submit) submit.textContent = t('openUrlSubmit');
+}
+
+function closeUrlModal() {
+  var modal = document.getElementById('urlModal');
+  if (modal) modal.classList.remove('show');
+}
+
+function isPrivateHostname(host) {
+  var h = String(host || '').toLowerCase();
+  if (h === 'localhost' || h === '::1' || h === '127.0.0.1') return true;
+  if (/^10\./.test(h)) return true;
+  if (/^192\.168\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  return false;
+}
+
+function submitOpenUrl() {
+  var input = document.getElementById('openUrlInput');
+  var raw = input ? input.value.trim() : '';
+  if (!raw || /\s/.test(raw)) { showToast(t('openUrlInvalid')); return; }
+  if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+  var u;
+  try { u = new URL(raw); } catch (e) { showToast(t('openUrlInvalid')); return; }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || u.hostname.indexOf('.') < 0 || isPrivateHostname(u.hostname)) {
+    showToast(t('openUrlInvalid'));
+    return;
+  }
+
+  var normalized = normalizeRemoteUrl(u);
+  if (isAllowedRemoteUrl(normalized)) {
+    closeUrlModal();
+    loadRemoteMarkdown(normalized.href, remoteFileNameOf(normalized) || 'remote.md', true);
+    return;
+  }
+
+  // 任意网页：交给第三方 Reader 转 Markdown；相对资源仍按原始 URL 解析
+  var name = remoteFileNameOf(u) || 'webpage.md';
+  if (!/\.(md|markdown)$/i.test(name)) name += '.md';
+  closeUrlModal();
+  loadRemoteMarkdown(u.href, name, true, 'https://r.jina.ai/' + u.href, u.href, 'openUrlReaderFailed');
+}
+
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') closeAboutModal();
+  if (e.key !== 'Escape') return;
+  closeAboutModal();
+  closeUrlModal();
 });
 
 // 品牌区版本徽章（文案与提示由 applyLang 统一维护）
