@@ -10,7 +10,7 @@ var toastEl = document.getElementById('toast');
 var themeLink = document.getElementById('theme-link');
 
 // 版本号单一来源：放在脚本最前面，确保任何后续初始化异常都不会让关于弹窗显示 vundefined
-var APP_VERSION = '1.16.6';
+var APP_VERSION = '1.16.7';
 var APP_RELEASE_DATE = '2026-12-11';
 
 // ===== localStorage 安全访问 =====
@@ -68,7 +68,8 @@ function initGlobalFileDrop() {
     if (depth === 0) setGlobalDropOverlay(false);
   }, true);
   window.addEventListener('drop', function(e) {
-    if (isAiComposer(e.target)) return;
+    // 标签排序等文本拖放不带文件，交给目标元素自己处理，不能被全局文件拖放吞掉
+    if (isAiComposer(e.target) || !hasFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     depth = 0;
@@ -2017,6 +2018,26 @@ function _restoreTab(tab) {
   }
 }
 
+// 标签拖动排序：HTML5 DnD 只在桌面浏览器中生效，不影响移动端点击查看
+var _tabDragId = null;
+var _suppressTabClick = false;
+
+function tabIndexById(id) {
+  for (var i = 0; i < _tabs.length; i++) if (_tabs[i].id === id) return i;
+  return -1;
+}
+
+function moveTabTo(sourceId, targetId, after) {
+  var from = tabIndexById(sourceId);
+  if (from < 0 || sourceId === targetId) return false;
+  var moved = _tabs.splice(from, 1)[0];
+  var insertAt = tabIndexById(targetId);
+  if (insertAt < 0) insertAt = _tabs.length;
+  if (after) insertAt++;
+  _tabs.splice(insertAt, 0, moved);
+  return true;
+}
+
 function renderTabBar() {
   var list = document.getElementById('tabList');
   if (!list) return;
@@ -2025,8 +2046,52 @@ function renderTabBar() {
     var item = document.createElement('div');
     item.className = 'tab-item' + (tb.id === _activeTabId ? ' active' : '');
     item.title = tabDisplayName(tb) + (tb.ro ? ' · ' + t('readOnly') : '');
-    item.onclick = function() { switchTab(tb.id); };
+    item.draggable = true;
+    item.onclick = function() { if (!_suppressTabClick) switchTab(tb.id); };
     item.onauxclick = function(e) { if (e.button === 1) { e.preventDefault(); closeTab(tb.id); } };
+
+    item.addEventListener('dragstart', function(e) {
+      _tabDragId = tb.id;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', tb.id); } catch (err) {}
+      }
+      item.classList.add('dragging');
+    });
+    item.addEventListener('dragend', function() {
+      item.classList.remove('dragging');
+      Array.prototype.forEach.call(list.children, function(el) {
+        el.classList.remove('drop-before', 'drop-after');
+      });
+      _tabDragId = null;
+      _suppressTabClick = true;
+      setTimeout(function() { _suppressTabClick = false; }, 0);
+    });
+    item.addEventListener('dragover', function(e) {
+      if (!_tabDragId || _tabDragId === tb.id) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      var r = item.getBoundingClientRect();
+      var after = e.clientX > r.left + r.width / 2;
+      item.classList.toggle('drop-before', !after);
+      item.classList.toggle('drop-after', after);
+    });
+    item.addEventListener('dragleave', function() {
+      item.classList.remove('drop-before', 'drop-after');
+    });
+    item.addEventListener('drop', function(e) {
+      if (!_tabDragId || _tabDragId === tb.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var r = item.getBoundingClientRect();
+      var after = e.clientX > r.left + r.width / 2;
+      var srcId = e.dataTransfer ? (e.dataTransfer.getData('text/plain') || _tabDragId) : _tabDragId;
+      if (moveTabTo(srcId, tb.id, after)) {
+        renderTabBar();
+        persistTabs(true);
+      }
+      _tabDragId = null;
+    });
     var icon = document.createElement('span');
     icon.className = 'tab-icon';
     icon.innerHTML = tb.ro ? TAB_ICON_LOCK : (tb.remoteUrl ? TAB_ICON_LINK : TAB_ICON_DOC);
@@ -2036,6 +2101,7 @@ function renderTabBar() {
     var close = document.createElement('button');
     close.className = 'tab-close';
     close.type = 'button';
+    close.draggable = false;
     close.title = t('closeTab');
     close.innerHTML = '&times;';
     close.onclick = function(e) { e.stopPropagation(); closeTab(tb.id); };

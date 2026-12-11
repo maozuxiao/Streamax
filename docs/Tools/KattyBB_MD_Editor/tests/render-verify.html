@@ -178,7 +178,7 @@ function run() {
     win.openAboutModal();
     var v = win.document.getElementById('aboutVersion').textContent;
     win.closeAboutModal();
-    return v === 'v1.16.6';
+    return v === 'v1.16.7';
   });
   add('重复提交同一链接只加载一次', function(){
     var calls = 0;
@@ -215,6 +215,20 @@ function run() {
   add('打开文件复用空白初始标签', function(){
     var pristine = { name: '', openedName: '', content: '', undo: [], redo: [] };
     return win.isPristineTab(pristine) === true && win.isPristineTab({ name: 'x.md', openedName: 'x', content: '' }) === false;
+  });
+  add('标签拖动排序', function(){
+    win.createTab({ content: '# 第二标签', name: '第二标签.md' });
+    var items = win.document.querySelectorAll('#tabList .tab-item');
+    if (items.length < 2 || !win.DataTransfer || !win.DragEvent) return false;
+    var before = Array.prototype.map.call(win.document.querySelectorAll('#tabList .tab-name'), function(e){ return e.textContent; });
+    var dt = new win.DataTransfer();
+    items[0].dispatchEvent(new win.DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    var r = items[1].getBoundingClientRect();
+    var x = r.left + r.width + 1;
+    items[1].dispatchEvent(new win.DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x }));
+    items[1].dispatchEvent(new win.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x }));
+    var after = Array.prototype.map.call(win.document.querySelectorAll('#tabList .tab-name'), function(e){ return e.textContent; });
+    return after[0] === before[1] && after[1] === before[0];
   });
 
   var deadline = Date.now() + 12000;
