@@ -9,6 +9,10 @@ var statusRight = document.getElementById('statusRight');
 var toastEl = document.getElementById('toast');
 var themeLink = document.getElementById('theme-link');
 
+// 版本号单一来源：放在脚本最前面，确保任何后续初始化异常都不会让关于弹窗显示 vundefined
+var APP_VERSION = '1.16.5';
+var APP_RELEASE_DATE = '2026-12-10';
+
 // ===== localStorage 安全访问 =====
 // 隐私模式 / 禁用 Cookie / 配额满时 localStorage 会抛异常；顶层读取若无保护
 // 会中断整个应用初始化（页面假死）。统一走以下封装，失败时静默降级。
@@ -2227,7 +2231,21 @@ window.addEventListener('beforeunload', function() {
 });
 
 // ===== 从 localStorage 恢复内容 =====
-initTabs();
+// 历史存档可能来自旧版本且结构不完整；恢复失败时降级为空白标签，
+// 不能让异常中断后续初始化（否则关于弹窗版本、拖放之外的交互都会失效）。
+try {
+  initTabs();
+} catch (err) {
+  console.error('[KattyBB] 标签恢复失败，已降级为空白文档：', err);
+  _tabs = [{
+    id: _newTabId(), name: '', content: editor.value || '', remoteUrl: '',
+    ro: false, openedName: '', undo: null, redo: null,
+    editorScroll: 0, previewScroll: 0
+  }];
+  _activeTabId = _tabs[0].id;
+  _restoreTab(_activeTab());
+  renderTabBar();
+}
 // 初始化渲染必须容错：此处一旦抛异常，后面的输入监听、远程文档引导、笔记模式、
 // 工具栏与 i18n 初始化都不会执行，页面看起来「预览永久空白且输入无反应」。
 try {
@@ -5410,7 +5428,21 @@ editor.addEventListener('keydown', function(e) {
 });
 
 // ===== 拖放文件支持 =====
+// 同一 File 对象或同名同尺寸文件在极短时间内重复出现时只处理一次，
+// 避免重复 drop 事件把同一个文档打开成两个标签。
+var _droppedFilesSeen = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+var _lastDroppedFile = { sig: '', at: 0 };
+
 function loadDroppedFile(file) {
+  if (!file) return;
+  var sig = [file.name, file.size, file.lastModified].join('|');
+  var now = Date.now();
+  if (_droppedFilesSeen && _droppedFilesSeen.has(file)) return;
+  if (_droppedFilesSeen) _droppedFilesSeen.add(file);
+  if (_lastDroppedFile.sig === sig && now - _lastDroppedFile.at < 800) return;
+  _lastDroppedFile.sig = sig;
+  _lastDroppedFile.at = now;
+
   var reader = new FileReader();
   reader.onload = function(event) {
     // 多标签：打开为新标签而非覆盖当前文档
@@ -7623,10 +7655,6 @@ resetUndo();
 
 
 // ===== 关于弹窗（v1.14.0）=====
-// 版本号单一来源：品牌区徽章、关于弹窗与导出缓存参数均以此为准
-var APP_VERSION = '1.16.4';
-var APP_RELEASE_DATE = '2026-12-10';
-
 function openAboutModal() {
   var overlay = document.getElementById('aboutOverlay');
   if (!overlay) return;
@@ -7711,6 +7739,9 @@ function isPrivateHostname(host) {
   return false;
 }
 
+// 同一链接短时内重复提交（双击 / 回车 + 点击）只处理一次，避免生成两个标签
+var _lastOpenedUrl = { key: '', at: 0 };
+
 function submitOpenUrl() {
   var input = document.getElementById('openUrlInput');
   var raw = input ? input.value.trim() : '';
@@ -7722,6 +7753,11 @@ function submitOpenUrl() {
     showToast(t('openUrlInvalid'));
     return;
   }
+
+  var now = Date.now();
+  if (_lastOpenedUrl.key === u.href && now - _lastOpenedUrl.at < 1500) return;
+  _lastOpenedUrl.key = u.href;
+  _lastOpenedUrl.at = now;
 
   var normalized = normalizeRemoteUrl(u);
   if (isAllowedRemoteUrl(normalized)) {

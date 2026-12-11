@@ -1,5 +1,5 @@
 /* KattyBB Markdown Editor - app shell only */
-var CACHE_NAME = 'kattybb-shell-v1.16.4';
+var CACHE_NAME = 'kattybb-shell-v1.16.5';
 
 var SHELL = [
   './',
@@ -14,11 +14,11 @@ var SHELL = [
   './js/lib/purify.min.js',
   './js/lib/turndown.js',
   './js/lib/turndown-plugin-gfm.js',
-  './js/site-pet.js?v=1.16.4',
-  './js/app.js?v=1.16.4',
-  './js/ai-bridge.js?v=1.16.4',
-  './js/ai-diff.js?v=1.16.4',
-  './js/ai.js?v=1.16.4'
+  './js/site-pet.js?v=1.16.5',
+  './js/app.js?v=1.16.5',
+  './js/ai-bridge.js?v=1.16.5',
+  './js/ai-diff.js?v=1.16.5',
+  './js/ai.js?v=1.16.5'
 ];
 
 self.addEventListener('install', function(event) {

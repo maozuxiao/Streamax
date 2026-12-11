@@ -174,6 +174,37 @@ function run() {
     var last = names[names.length - 1];
     return !!last && last.textContent === '命名测试.md' && win.document.getElementById('fileName').textContent === '命名测试.md';
   });
+  add('关于弹窗版本正确', function(){
+    win.openAboutModal();
+    var v = win.document.getElementById('aboutVersion').textContent;
+    win.closeAboutModal();
+    return v === 'v1.16.5';
+  });
+  add('重复提交同一链接只加载一次', function(){
+    var calls = 0;
+    var orig = win.loadRemoteMarkdown;
+    win.loadRemoteMarkdown = function(){ calls++; };
+    var i = win.document.getElementById('openUrlInput');
+    i.value = 'https://example.com/dedupe.md';
+    win.submitOpenUrl();
+    win.submitOpenUrl();
+    win.loadRemoteMarkdown = orig;
+    return calls === 1;
+  });
+  add('重复拖入同一文件只打开一次', function(){
+    var calls = 0;
+    var origReader = win.FileReader, origOpen = win.openFileAsTab;
+    function FakeReader(){}
+    FakeReader.prototype.readAsText = function(){ this.onload({ target: { result: '# dup' } }); };
+    win.FileReader = FakeReader;
+    win.openFileAsTab = function(){ calls++; };
+    var f = new win.File(['# dup'], 'dup.md');
+    win.loadDroppedFile(f);
+    win.loadDroppedFile(f);
+    win.FileReader = origReader;
+    win.openFileAsTab = origOpen;
+    return calls === 1;
+  });
 
   var deadline = Date.now() + 12000;
   function evaluate() {
