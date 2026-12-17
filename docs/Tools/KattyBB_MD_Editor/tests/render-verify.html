@@ -178,7 +178,7 @@ function run() {
     win.openAboutModal();
     var v = win.document.getElementById('aboutVersion').textContent;
     win.closeAboutModal();
-    return v === 'v1.16.7';
+    return v === 'v1.17.1';
   });
   add('重复提交同一链接只加载一次', function(){
     var calls = 0;
@@ -229,6 +229,48 @@ function run() {
     items[1].dispatchEvent(new win.DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x }));
     var after = Array.prototype.map.call(win.document.querySelectorAll('#tabList .tab-name'), function(e){ return e.textContent; });
     return after[0] === before[1] && after[1] === before[0];
+  });
+
+  add('本地图片相对路径解析', function(){
+    var tab = win._activeTab();
+    if (!tab) return false;
+    var savedAssets = tab.assets, savedDir = tab.assetDir;
+    var url = 'blob:test-local-image';
+    tab.assets = { byPath: {}, byName: {}, count: 1 };
+    tab.assets.byPath['user manual/images/pic.png'] = url;
+    tab.assets.byName['pic.png'] = url;
+    tab.assetDir = 'user manual';
+    var r1 = win.resolveLocalAssetRef(tab, 'images/pic.png') === url;      // 目录 + 相对引用
+    var r2 = win.resolveLocalAssetRef(tab, './images/pic.png') === url;    // ./ 前缀
+    var r3 = win.resolveLocalAssetRef(tab, 'pic.png') === url;             // 文件名兜底
+    var r4 = win.resolveLocalAssetRef(tab, 'IMAGES/PIC.PNG') === url;      // 大小写
+    var r5 = win.resolveLocalAssetRef(tab, 'https://example.com/x.png') === null; // 外链不劫持
+    var r6 = win.resolveLocalAssetRef(tab, 'nope.png') === null;
+    tab.assets = savedAssets; tab.assetDir = savedDir;
+    return r1 && r2 && r3 && r4 && r5 && r6;
+  });
+  add('预览渲染改写本地图片引用', function(){
+    var tab = win._activeTab();
+    if (!tab) return false;
+    var savedEditor = win.editor.value, savedAssets = tab.assets, savedDir = tab.assetDir;
+    var url = 'blob:test-render-image';
+    tab.assets = { byPath: {}, byName: {}, count: 1 };
+    tab.assets.byPath['user manual/images/pic2.png'] = url;
+    tab.assetDir = 'user manual';
+    win.editor.value = '![本地图片](images/pic2.png)\n\n<img src="images/pic2.png" alt="html img">';
+    win.updatePreviewNow();
+    var imgs = win.document.getElementById('preview').querySelectorAll('img');
+    var ok = imgs.length >= 2;
+    for (var i = 0; i < imgs.length; i++) { if (imgs[i].getAttribute('src') !== url) ok = false; }
+    tab.assets = savedAssets; tab.assetDir = savedDir;
+    win.editor.value = savedEditor;
+    win.updatePreviewNow();
+    return ok;
+  });
+
+  add('单开文件相对图片引用检测', function(){
+    var refs = win.detectLocalImgRefs('![封面](img/00_cover.png)\n\n<img src="img/01_ui.png" alt="ui">\n\n![外链](https://example.com/x.png)\n\n![锚点](#top)\n\n正文');
+    return refs.length === 2 && refs[0] === 'img/00_cover.png' && refs[1] === 'img/01_ui.png';
   });
 
   var deadline = Date.now() + 12000;

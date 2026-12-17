@@ -10,8 +10,8 @@ var toastEl = document.getElementById('toast');
 var themeLink = document.getElementById('theme-link');
 
 // 版本号单一来源：放在脚本最前面，确保任何后续初始化异常都不会让关于弹窗显示 vundefined
-var APP_VERSION = '1.16.7';
-var APP_RELEASE_DATE = '2026-12-11';
+var APP_VERSION = '1.17.1';
+var APP_RELEASE_DATE = '2026-12-17';
 
 // ===== localStorage 安全访问 =====
 // 隐私模式 / 禁用 Cookie / 配额满时 localStorage 会抛异常；顶层读取若无保护
@@ -31,6 +31,86 @@ function isOpenableFile(file) {
   return !!file && /\.(md|markdown|txt|text)$/i.test(file.name || '');
 }
 
+// ===== 本地文件夹资源（图片随文档一起打开）=====
+// 浏览器安全模型不允许打开单个 .md 时自动读取同目录的其它文件——必须由用户通过
+// 「打开文件夹 / 拖入文件夹 / 打开文件多选图片」授予目录访问权，之后相对路径引用的
+// 图片才会在预览中渲染。资源以 blob: URL 注册，按标签隔离：
+//   tab.assets = { byPath: {规范化相对路径: blobUrl}, byName: {文件名小写: blobUrl}, count }
+//   tab.assetDir = 文档在所选文件夹内的目录前缀（子目录里的 md 以自身目录为基准解析）。
+// blob URL 生命周期与页面一致（刷新后失效，重新选一次文件夹即可）。关闭标签不主动
+// revoke：同一张图可能被多个标签共享，二次 revoke 会把其它标签的图弄丢。
+function isImageFile(file) {
+  return !!file && /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i.test(file.name || '');
+}
+
+/** 相对路径规范化：统一斜杠、去 ./ 与 ../、全小写，作为资源键 */
+function normalizeAssetPath(p) {
+  var segs = String(p || '').replace(/\\/g, '/').split('/');
+  var out = [];
+  for (var i = 0; i < segs.length; i++) {
+    var s = segs[i];
+    if (!s || s === '.') continue;
+    if (s === '..') { out.pop(); continue; }
+    out.push(s);
+  }
+  return out.join('/').toLowerCase();
+}
+
+/**
+ * 把一个图片引用解析为本地资源 blob URL。仅当活动标签带 assets 时生效。
+ * 解析顺序：md 所在目录 + 引用 → 引用原样 → 按文件名兜底（忽略目录与大小写），
+ * 覆盖「![](images/a.png)」「![](./a.png)」「![](a.png)」等常见写法。
+ */
+function resolveLocalAssetRef(tab, ref) {
+  if (!tab || !tab.assets || !ref) return null;
+  var raw = String(ref).trim();
+  if (/^(https?:|data:|blob:|\/\/|#)/i.test(raw)) return null;
+  var refNorm = raw.replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/^\/+/, '');
+  if (!refNorm) return null;
+  var cands = [];
+  if (tab.assetDir) cands.push(tab.assetDir + '/' + refNorm);
+  cands.push(refNorm);
+  for (var i = 0; i < cands.length; i++) {
+    var k = normalizeAssetPath(cands[i]);
+    if (k && tab.assets.byPath[k]) return tab.assets.byPath[k];
+  }
+  return tab.assets.byName[refNorm.split('/').pop().toLowerCase()] || null;
+}
+
+/**
+ * 预览 DOM 兜底：marked 的 image token 已在 renderer.image 里解析，
+ * 但写在 HTML 块里的 <img src="..."> 不经过 renderer，且任何仍为相对地址的图片
+ * 都在这里统一按 getAttribute 原始值解析到本地资源 blob URL（幂等，可重复调用）。
+ */
+function applyLocalAssetImages(root) {
+  if (!root) return;
+  var tab = _activeTab();
+  if (!tab || !tab.assets) return;
+  var imgs = root.querySelectorAll('img');
+  for (var i = 0; i < imgs.length; i++) {
+    var raw = imgs[i].getAttribute('src') || '';
+    if (!raw) continue;
+    var url = resolveLocalAssetRef(tab, raw);
+    if (url) imgs[i].setAttribute('src', url);
+  }
+}
+
+/**
+ * 从 Markdown 源码中提取相对路径的本地图片引用（Markdown 语法 + HTML <img>），
+ * 用于在「单开文件拿不到同目录图片」时给出可操作的引导提示。
+ */
+function detectLocalImgRefs(content) {
+  var refs = {};
+  var re = /!\[[^\]]*\]\(\s*([^)\s]+\.(?:png|jpe?g|gif|webp|bmp|svg|ico|avif))\s*(?:"[^"]*"|'[^']*')?\)|<img[^>]*?\ssrc\s*=\s*("([^"]*)"|'([^']*)')/gi;
+  var m;
+  while ((m = re.exec(String(content || ''))) !== null) {
+    var ref = m[1] || m[3] || m[4] || '';
+    if (!ref || /^(https?:|data:|blob:|#|\/\/)/i.test(ref)) continue;
+    refs[ref] = true;
+  }
+  return Object.keys(refs);
+}
+
 // dragover 阶段某些浏览器拿不到 File.name，只判断“是否有文件”，避免浏览器接管默认行为
 function hasFileDrag(dt) {
   if (!dt) return false;
@@ -43,6 +123,106 @@ function hasFileDrag(dt) {
 function setGlobalDropOverlay(show) {
   var ov = document.getElementById('globalDropOverlay');
   if (ov) ov.classList.toggle('show', !!show);
+}
+
+// 递归读取一个目录的全部条目。readEntries 每次只返回一批，必须循环调用到返回空数组为止。
+function readAllDirEntries(dirEntry) {
+  return new Promise(function (resolve) {
+    var reader = dirEntry.createReader();
+    var all = [];
+    (function step() {
+      reader.readEntries(function (batch) {
+        if (!batch.length) { resolve(all); return; }
+        all = all.concat(Array.prototype.slice.call(batch));
+        step();
+      }, function () { resolve(all); });
+    })();
+  });
+}
+
+// 遍历拖入项：文件返回 [{file, path}]（path 含顶层文件夹名，与 webkitRelativePath 对齐），目录递归展开
+function walkDropEntry(entry) {
+  return new Promise(function (resolve) {
+    if (!entry) { resolve([]); return; }
+    if (entry.isFile) {
+      entry.file(function (f) {
+        var path = (entry.fullPath || '/' + (f.name || '')).replace(/^\//, '');
+        resolve([{ file: f, path: path }]);
+      }, function () { resolve([]); });
+      return;
+    }
+    if (entry.isDirectory) {
+      readAllDirEntries(entry).then(function (children) {
+        return Promise.all(children.map(walkDropEntry));
+      }).then(function (arrs) {
+        resolve([].concat.apply([], arrs));
+      }).catch(function () { resolve([]); });
+      return;
+    }
+    resolve([]);
+  });
+}
+
+// webkitGetAsEntry 必须在 drop 事件内同步调用（事件结束后 items 失效）；
+// 之后才允许异步展开目录。普通 File（不支持 entry API 的浏览器）退化为 {file, path:name}。
+function collectDroppedItems(dt) {
+  var entries = [];
+  try {
+    if (dt.items && dt.items.length) {
+      Array.prototype.forEach.call(dt.items, function (it) {
+        if (it.kind !== 'file') return;
+        var en = it.webkitGetAsEntry && it.webkitGetAsEntry();
+        if (en) entries.push(en);
+        else { var f = it.getAsFile && it.getAsFile(); if (f) entries.push(f); }
+      });
+    } else if (dt.files && dt.files.length) {
+      Array.prototype.forEach.call(dt.files, function (f) { entries.push(f); });
+    }
+  } catch (err) {
+    entries = Array.prototype.slice.call((dt && dt.files) || []);
+  }
+  return Promise.all(entries.map(function (en) {
+    if (en && typeof en.isFile === 'boolean') return walkDropEntry(en);
+    return Promise.resolve(en ? [{ file: en, path: en.name || '' }] : []);
+  })).then(function (arrs) { return [].concat.apply([], arrs); });
+}
+
+/**
+ * 打开一批本地文件（可能混有 .md 文档与图片）：
+ * 图片注册为共享资源表，文档逐个开标签并挂上资源表。
+ * path 取 webkitRelativePath / entry.fullPath（含顶层文件夹名），无则退化为文件名。
+ */
+function openLocalBatch(items) {
+  if (!items || !items.length) return;
+  var store = null;
+  var imgCount = 0;
+  var mds = [];
+  items.forEach(function (it) {
+    var f = it && it.file;
+    if (!f) return;
+    if (isOpenableFile(f)) {
+      var segs = String(it.path || f.name).replace(/\\/g, '/').split('/');
+      segs.pop();
+      mds.push({ file: f, dir: segs.join('/') });
+    } else if (isImageFile(f)) {
+      if (!store) store = { byPath: {}, byName: {}, count: 0 };
+      var key = normalizeAssetPath(it.path || f.name);
+      if (!key) return;
+      var url = URL.createObjectURL(f);
+      store.byPath[key] = url;
+      store.byName[(f.name || '').toLowerCase()] = url;
+      store.count++;
+      imgCount++;
+    }
+  });
+  if (!mds.length) {
+    showToast(imgCount ? t('folderNoMd') : t('dropFileHint'));
+    return;
+  }
+  mds.forEach(function (m) {
+    loadDroppedFile(m.file, store ? { store: store, dir: m.dir } : null);
+  });
+  if (imgCount) showToast(t('localImagesLoaded').replace('{n}', imgCount));
 }
 
 function initGlobalFileDrop() {
@@ -74,12 +254,8 @@ function initGlobalFileDrop() {
     e.stopPropagation();
     depth = 0;
     setGlobalDropOverlay(false);
-    var files = Array.prototype.filter.call((e.dataTransfer && e.dataTransfer.files) || [], isOpenableFile);
-    if (files.length) {
-      files.forEach(loadDroppedFile);
-    } else {
-      showToast(t('dropFileHint'));
-    }
+    // 支持直接拖入文件夹：目录内的 .md 开标签，图片注册为本地资源供相对引用渲染
+    collectDroppedItems(e.dataTransfer).then(openLocalBatch);
   }, true);
   window.addEventListener('dragend', function() {
     depth = 0;
@@ -93,6 +269,7 @@ var i18n = {
   zh: {
     // 按钮标题 / tooltip
     openFile: '打开本地 .md 文件',
+    openFolder: '打开本地文件夹（.md 与引用的图片一起加载）',
     openUrl: '打开网页链接（转换为 Markdown）',
     exportHTML: '导出为 HTML 文件',
     printPDF: '打印 / 导出 PDF',
@@ -100,6 +277,7 @@ var i18n = {
     saveMD: '保存为 .md 文件',
     // 按钮文本
     openFileBtn: '打开文件',
+    openFolderBtn: '打开文件夹',
     openUrlBtn: '打开链接',
     exportHTMLBtn: '导出 HTML',
     printPDFBtn: '打印 / PDF',
@@ -194,6 +372,9 @@ var i18n = {
     mdSaved: '.md 文件已保存',
     dropFileHint: '请拖入 .md 或 .txt 文件',
     dropOverlayHint: '松开即可打开 Markdown 文件',
+    folderNoMd: '文件夹 / 所选文件中没有 .md 文档',
+    localImagesLoaded: '已加载 {n} 张本地图片，相对路径引用可在预览中显示',
+    localImgHint: '本文档引用了 {n} 张本地图片（如 {ref}）。浏览器不允许单开文件时读取同目录，请点「打开文件夹」选择本文档所在目录即可渲染',
     openUrlTitle: '打开链接',
     openUrlPlaceholder: '粘贴 http(s) 链接，例如 GitHub .md 或任意网页',
     openUrlHint: '普通网页将通过第三方服务转换为 Markdown，URL 会发送给该服务。',
@@ -215,10 +396,10 @@ var i18n = {
     aboutFeatureExport: 'HTML / PDF / Word 导出',
     aboutFeatureRemote: '远程文档阅读',
     aboutFeatureEmbed: '网页嵌入',
-    aboutNote1: '导出 / 保存 / 打印收纳为单个下拉按钮，工具栏更清爽',
-    aboutNote2: '多文档标签页：独立草稿与撤销历史，打开文件支持多选',
-    aboutNote3: '标签自动保存到本地，旧版草稿自动迁移为第一个标签',
-    aboutNote4: '修复刷新后误打开更新日志、而非正在编辑文档的问题',
+    aboutNote1: '新增「打开文件夹」：目录内 .md 开标签，图片按相对路径随文档加载',
+    aboutNote2: '拖放支持整个文件夹；「打开文件」多选支持 .md 与图片混选',
+    aboutNote3: '相对路径图片引用（Markdown 与 HTML img）在预览中直接渲染',
+    aboutNote4: '单开文件检测到本地图片引用时，提示改用「打开文件夹」加载',
     exportMenu: '导出 / 保存当前文档',
     exportMenuBtn: '导出 / 保存',
     newTab: '新建文档',
@@ -308,12 +489,14 @@ var i18n = {
   },
   en: {
     openFile: 'Open local .md file',
+    openFolder: 'Open local folder (.md together with its referenced images)',
     openUrl: 'Open a web link (convert to Markdown)',
     exportHTML: 'Export as HTML',
     printPDF: 'Print / Export PDF',
     exportWord: 'Export as Word',
     saveMD: 'Save as .md file',
     openFileBtn: 'Open File',
+    openFolderBtn: 'Open Folder',
     openUrlBtn: 'Open Link',
     exportHTMLBtn: 'Export HTML',
     printPDFBtn: 'Print / PDF',
@@ -405,6 +588,9 @@ var i18n = {
     mdSaved: '.md file saved',
     dropFileHint: 'Please drop a .md or .txt file',
     dropOverlayHint: 'Drop to open a Markdown file',
+    folderNoMd: 'No .md document found in the folder / selection',
+    localImagesLoaded: 'Loaded {n} local image(s); relative-path references now render in preview',
+    localImgHint: 'This document references {n} local image(s), e.g. {ref}. Browsers cannot read sibling files when opening a single file — use "Open Folder" and pick this document\'s directory to render them',
     openUrlTitle: 'Open link',
     openUrlPlaceholder: 'Paste an http(s) URL, e.g. GitHub .md or any web page',
     openUrlHint: 'Web pages are converted to Markdown by a third-party service; the URL will be sent to it.',
@@ -426,10 +612,10 @@ var i18n = {
     aboutFeatureExport: 'HTML / PDF / Word export',
     aboutFeatureRemote: 'Remote docs',
     aboutFeatureEmbed: 'Web embeds',
-    aboutNote1: 'Export / save / print consolidated into a single dropdown button',
-    aboutNote2: 'Multi-document tabs: separate drafts and undo history, multi-select open',
-    aboutNote3: 'Tabs persist locally; your old single draft is migrated automatically',
-    aboutNote4: 'Fixed refresh reopening the changelog instead of the document being edited',
+    aboutNote1: 'New "Open Folder": .md files in the folder open as tabs with images loaded by relative path',
+    aboutNote2: 'Drag & drop a whole folder; multi-select open accepts .md mixed with images',
+    aboutNote3: 'Relative-path image references (Markdown and HTML img) render in preview',
+    aboutNote4: 'Guidance toast when a single opened file references local images it cannot load',
     exportMenu: 'Export / save the current document',
     exportMenuBtn: 'Export / Save',
     newTab: 'New document',
@@ -537,6 +723,8 @@ function applyLang() {
   // 更新按钮 title
   var openFileBtn = document.querySelector('button[onclick*="fileInput"]');
   if (openFileBtn) openFileBtn.title = t('openFile');
+  var openFolderBtn = document.getElementById('openFolderBtn');
+  if (openFolderBtn) openFolderBtn.title = t('openFolder');
   var exportMenuBtn = document.getElementById('exportMenuBtn');
   if (exportMenuBtn) exportMenuBtn.title = t('exportMenu');
   var exportMenuLabel = document.getElementById('exportMenuLabel');
@@ -587,6 +775,8 @@ function applyLang() {
   // 更新主要按钮文本
   var openFileLabel = document.getElementById('openFileLabel');
   if (openFileLabel) openFileLabel.textContent = t('openFileBtn');
+  var openFolderLabel = document.getElementById('openFolderLabel');
+  if (openFolderLabel) openFolderLabel.textContent = t('openFolderBtn');
   var openUrlBtn = document.getElementById('openUrlBtn');
   if (openUrlBtn) {
     openUrlBtn.title = t('openUrl');
@@ -2170,6 +2360,7 @@ function switchTab(id) {
 
 function createTab(opts) {
   opts = opts || {};
+  var assetCtx = opts.assets || null;
   var tab = {
     id: _newTabId(),
     name: opts.name || '',
@@ -2178,6 +2369,8 @@ function createTab(opts) {
     ro: !!opts.ro,
     ephemeral: !!opts.ephemeral,
     openedName: opts.openedName || '',
+    assets: (assetCtx && assetCtx.store) ? { byPath: assetCtx.store.byPath, byName: assetCtx.store.byName, count: assetCtx.store.count } : null,
+    assetDir: (assetCtx && assetCtx.dir) || '',
     undo: null, redo: null,
     editorScroll: 0, previewScroll: 0
   };
@@ -2228,8 +2421,9 @@ function isPristineTab(tab) {
 
 /**
  * 打开文档：远程按 URL 复用已有标签；否则优先填用空白初始标签，再考虑新建。
+ * assetCtx = { store, dir }：本地文件夹资源表与文档在文件夹内的目录前缀（可选）。
  */
-function openFileAsTab(content, fileName, remoteUrl, ro) {
+function openFileAsTab(content, fileName, remoteUrl, ro, assetCtx) {
   if (remoteUrl) {
     var exist = null;
     for (var i = 0; i < _tabs.length; i++) {
@@ -2265,6 +2459,8 @@ function openFileAsTab(content, fileName, remoteUrl, ro) {
     active.remoteUrl = remoteUrl || '';
     active.ro = !!ro;
     active.ephemeral = !!ro;
+    active.assets = (assetCtx && assetCtx.store) ? { byPath: assetCtx.store.byPath, byName: assetCtx.store.byName, count: assetCtx.store.count } : null;
+    active.assetDir = (assetCtx && assetCtx.dir) || '';
     active.undo = null;
     active.redo = null;
     active.editorScroll = 0;
@@ -2284,7 +2480,9 @@ function openFileAsTab(content, fileName, remoteUrl, ro) {
     remoteUrl: remoteUrl || '',
     ro: ro,
     ephemeral: !!ro, // 只读远程 = 临时参考视图，不持久化
-    openedName: (fileName || '').replace(/\.(md|markdown|txt|text)$/i, '')
+    openedName: (fileName || '').replace(/\.(md|markdown|txt|text)$/i, ''),
+    assets: assetCtx,
+    assetDir: (assetCtx && assetCtx.dir) || ''
   });
 }
 
@@ -2439,12 +2637,28 @@ editor.addEventListener('input', function() {
 });
 
 // ===== 打开本地文件（支持多选，每个文件一个标签）=====
+// 多选时同批的图片文件会注册为资源表，随文档一起打开，相对路径引用即可在预览中渲染
 fileInput.addEventListener('change', (e) => {
   const files = Array.from(e.target.files || []);
   if (!files.length) return;
-  files.forEach((file) => loadDroppedFile(file));
+  openLocalBatch(files.map(function (f) {
+    return { file: f, path: f.webkitRelativePath || f.name };
+  }));
   fileInput.value = '';
 });
+
+// ===== 打开本地文件夹：目录内 .md 开标签，图片注册为资源随文档渲染 =====
+var folderInput = document.getElementById('folderInput');
+if (folderInput) {
+  folderInput.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    openLocalBatch(files.map(function (f) {
+      return { file: f, path: f.webkitRelativePath || f.name };
+    }));
+    folderInput.value = '';
+  });
+}
 
 // ===== 持久化到 localStorage =====
 // 每次按键同步全量写盘会卡主线程，改为防抖 500ms；关页/切后台强制 flush 不丢最后输入。
@@ -2838,6 +3052,8 @@ function updatePreview() {
   var processed = preprocessMarkdown(editor.value);
   // 清洗必须在 innerHTML 之前：img 的 onerror 在插入 DOM 的瞬间就会触发，事后清理来不及
   setPreviewHtml(sanitizeMdHtml(marked.parse(processed, { renderer: renderer })));
+  // 本地文件夹资源：把相对路径的图片引用改写为 blob URL（HTML 块内的 <img> 也覆盖）
+  applyLocalAssetImages(preview);
   renderFootnotesInPreview();
   renderKaTeX();
   // 必须在 TOC / 锚点修正之前完成：重名标题改成唯一 id 后，目录与跳转才有一一对应关系
@@ -5533,7 +5749,7 @@ editor.addEventListener('keydown', function(e) {
 var _droppedFilesSeen = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
 var _lastDroppedFile = { sig: '', at: 0 };
 
-function loadDroppedFile(file) {
+function loadDroppedFile(file, assetCtx) {
   if (!file) return;
   var sig = [file.name, file.size, file.lastModified].join('|');
   var now = Date.now();
@@ -5547,8 +5763,15 @@ function loadDroppedFile(file) {
   reader.onload = function(event) {
     // 多标签：打开为新标签而非覆盖当前文档
     try {
-      openFileAsTab(event.target.result, file.name);
+      openFileAsTab(event.target.result, file.name, '', false, assetCtx || null);
       showToast(t('fileOpened') + ': ' + file.name);
+      // 单开文件拿不到同目录图片：检测到相对图片引用时提示用户改用「打开文件夹」
+      if (!assetCtx) {
+        var refs = detectLocalImgRefs(event.target.result);
+        if (refs.length) {
+          showToast(t('localImgHint').replace('{n}', refs.length).replace('{ref}', refs[0]));
+        }
+      }
     } catch (err) {
       console.error('[KattyBB] 打开拖入文件失败：', err);
       showToast(t('fileReadError'));
@@ -5833,6 +6056,8 @@ function isRemoteMdUrl(absUrl) {
         text = this.parser.parseInline(token.tokens, this.parser.textRenderer)
       } catch (e) { /* 解析失败则沿用原 text */ }
     }
+    // 本地资源不要在这里直接写 blob: URL——innerHTML 之后还要过 DOMPurify，
+    // 默认白名单会剥掉 blob: 协议的 src；统一由渲染后的 applyLocalAssetImages 改写。
     var src = _remoteBase ? resolveRemoteRef(href) : href
     var out = '<img src="' + escapeAttr(src) + '" alt="' + escapeAttr(text) + '"'
     if (title) out += ' title="' + title.replace(/"/g, '&quot;') + '"'

@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="css/themes/bloom-petal.css" id="theme-link">
 <script src="js/lib/marked.min.js"></script>
 <script src="js/lib/purify.min.js"></script>
-<script src="js/site-pet.js?v=1.16.7"></script>
+<script src="js/site-pet.js?v=1.17.1"></script>
 <style>
 /* 全局基础变量：供所有主题（尤其 Blooom 暗色主题）引用，
    其 :root 依赖 --white-rgb / --black-rgb 但自身未定义，会导致相关 rgba() 声明失效 */
@@ -2694,11 +2694,16 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
     <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M3 4.5C3 3.67 3.67 3 4.5 3h5.79a2 2 0 0 1 1.42.59l4.71 4.7A2 2 0 0 1 17 9.71V15.5c0 .83-.67 1.5-1.5 1.5h-11C3.67 17 3 16.33 3 15.5v-11Z" fill="currentColor" opacity="0.3"/><path d="M8 3v3.5C8 7.33 8.67 8 9.5 8H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="openFileLabel">打开文件</span>
   </button>
+  <button class="btn" id="openFolderBtn" onclick="document.getElementById('folderInput').click()" title="打开本地文件夹（.md 与引用的图片一起加载）">
+    <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M2.5 5.5C2.5 4.67 3.17 4 4 4h4l2 2h6c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5H4c-.83 0-1.5-.67-1.5-1.5v-9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    <span id="openFolderLabel">打开文件夹</span>
+  </button>
   <button class="btn" id="openUrlBtn" onclick="openUrlModal()" title="打开网页链接（转换为 Markdown）">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
     <span id="openUrlLabel">打开链接</span>
   </button>
-  <input type="file" id="fileInput" accept=".md,.markdown,.txt,.text" multiple>
+  <input type="file" id="fileInput" accept=".md,.markdown,.txt,.text,image/*" multiple>
+  <input type="file" id="folderInput" webkitdirectory multiple style="display:none;">
   <span class="filename" id="fileName">未打开文件</span>
 
   <div class="separator"></div>
@@ -3194,8 +3199,8 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
     </div>
     <div class="about-version-row">
       <span class="about-ver-label" id="aboutVerLabel">当前版本</span>
-      <span class="about-ver" id="aboutVersion">v1.16.7</span>
-      <span class="about-date" id="aboutDate">2026-12-11</span>
+      <span class="about-ver" id="aboutVersion">v1.17.1</span>
+      <span class="about-date" id="aboutDate">2026-12-17</span>
     </div>
     <div class="about-features" id="aboutFeatures"></div>
     <div class="about-notes-title" id="aboutNotesTitle">本次更新</div>
@@ -3324,10 +3329,10 @@ body.ai-panel-open .toc-float-btn { right: 360px; }
 
 <script src="js/lib/turndown.js"></script>
 <script src="js/lib/turndown-plugin-gfm.js"></script>
-<script src="js/app.js?v=1.16.7"></script>
-<script src="js/ai-bridge.js?v=1.16.7"></script>
-<script src="js/ai-diff.js?v=1.16.7"></script>
-<script src="js/ai.js?v=1.16.7"></script>
+<script src="js/app.js?v=1.17.1"></script>
+<script src="js/ai-bridge.js?v=1.17.1"></script>
+<script src="js/ai-diff.js?v=1.17.1"></script>
+<script src="js/ai.js?v=1.17.1"></script>
 <script>
 // PWA 安装能力仅对 http(s) 生效；file:// 下跳过，避免控制台报错
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
